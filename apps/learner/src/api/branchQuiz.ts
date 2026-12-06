@@ -5,6 +5,7 @@ import {
 } from '@formazione/contracts';
 import { apiUrl } from './documents';
 import { apiErrorMessage } from './errors';
+import { authedFetch } from './account';
 
 export async function previewBranchQuiz(
   extractionId: string,
@@ -16,8 +17,8 @@ export async function previewBranchQuiz(
   },
   signal?: AbortSignal,
 ): Promise<BranchQuizEstimate> {
-  const r = await fetch(
-    `${apiUrl}/extractions/${extractionId}/concept-tree/quiz/preview`,
+  const r = await authedFetch(
+    `/extractions/${extractionId}/concept-tree/quiz/preview`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -37,8 +38,8 @@ export async function generateBranchQuiz(
   body: BranchQuizRequest,
   signal?: AbortSignal,
 ): Promise<BranchQuizResponse> {
-  const r = await fetch(
-    `${apiUrl}/extractions/${extractionId}/concept-tree/quiz`,
+  const r = await authedFetch(
+    `/extractions/${extractionId}/concept-tree/quiz`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -65,8 +66,8 @@ export async function listBranchQuizzes(
   signal?: AbortSignal,
 ): Promise<BranchQuizResponse[]> {
   const query = branchId ? `?branchId=${encodeURIComponent(branchId)}` : '';
-  const r = await fetch(
-    `${apiUrl}/extractions/${extractionId}/concept-tree/quiz${query}`,
+  const r = await authedFetch(
+    `/extractions/${extractionId}/concept-tree/quiz${query}`,
     { signal },
   );
   const result = await r.json();
@@ -81,8 +82,8 @@ export async function deleteBranchQuiz(
   quizId: string,
   signal?: AbortSignal,
 ): Promise<boolean> {
-  const r = await fetch(
-    `${apiUrl}/extractions/${extractionId}/concept-tree/quiz/${quizId}`,
+  const r = await authedFetch(
+    `/extractions/${extractionId}/concept-tree/quiz/${quizId}`,
     { method: 'DELETE', signal },
   );
   if (!r.ok) {

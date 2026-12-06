@@ -43,7 +43,9 @@ def cinque_domande(refs):
 def modulo(refs, domande):
     """Il JSON grezzo di un fornitore: un dict, come lo restituirebbe la risposta strutturata."""
     return dict(title='Modulo di prova', objectives=['Comprendere la procedura'],
-                slides=[dict(heading='Procedura', body='Contenuto di prova', highlight='', sourceRefs=refs)],
+                slides=[dict(heading='Procedura', body='Contenuto di prova', highlight='', sourceRefs=refs),
+                        dict(heading='Dettagli', body='Contenuto di prova', highlight='', sourceRefs=refs),
+                        dict(heading='Esempio', body='Contenuto di prova', highlight='', sourceRefs=refs)],
                 questions=domande)
 
 

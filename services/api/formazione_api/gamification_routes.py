@@ -18,6 +18,7 @@ from .gamification import (
 )
 from .gamification_regole import applica_evento, costruisci_mazzo
 from .routes import read_record
+from .storage import get_user_store
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ router = APIRouter()
 @router.get('/extractions/{identifier}/gamification', response_model=GamificationStateResponse)
 def get_gamification_state(identifier: str, request: Request) -> GamificationStateResponse:
     """Restituisce lo stato gamification dell'estrazione (o lo stato iniziale se assente, senza scrivere)."""
-    store = request.app.state.store
+    store = get_user_store(request)
     # Valida che l'estrazione esista (404 se inesistente o id malformato)
     read_record(store, identifier, 'extraction.json')
 
@@ -43,7 +44,7 @@ def post_gamification_event(
     evento: EventoGamification,
 ) -> GamificationStateResponse:
     """Riceve ed elabora un evento di gioco dentro la sezione critica, restituendo lo stato aggiornato ed esito."""
-    store = request.app.state.store
+    store = get_user_store(request)
     read_record(store, identifier, 'extraction.json')
 
     oggi_utc = datetime.now(timezone.utc).date()
@@ -76,7 +77,7 @@ def get_flashcards(
     includeNuove: bool = Query(default=True),
 ) -> MazzoFlashcards:
     """Restituisce il mazzo flashcard derivato deterministicamente dalla mappa concettuale con scadenze Leitner."""
-    store = request.app.state.store
+    store = get_user_store(request)
     read_record(store, identifier, 'extraction.json')
 
     try:

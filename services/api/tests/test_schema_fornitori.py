@@ -112,7 +112,9 @@ def test_lo_schema_inviato_rivalida_ogni_tipo():
     """Il JSON conforme di ogni tipo torna a ModuleDraft: lo schema non è più largo del modello."""
     from test_generation import domande_di_prova
     draft = dict(title='Modulo', objectives=['Obiettivo'],
-                 slides=[dict(heading='T', body='B', highlight='', sourceRefs=['page-1'])],
+                 slides=[dict(heading='T', body='B', highlight='', sourceRefs=['page-1']),
+                         dict(heading='T2', body='B', highlight='', sourceRefs=['page-1']),
+                         dict(heading='T3', body='B', highlight='', sourceRefs=['page-1'])],
                  questions=domande_di_prova(['page-1']))
     parsed = ModuleDraft.model_validate_json(json.dumps(draft))
     assert [q.kind for q in parsed.questions] == TIPI

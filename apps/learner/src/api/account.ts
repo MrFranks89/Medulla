@@ -9,17 +9,38 @@ import { apiUrl } from './documents';
 import { apiErrorMessage } from './errors';
 
 const TOKEN_KEY = '@civis_auth_token';
+const REFRESH_TOKEN_KEY = '@civis_refresh_token';
 const DEVICE_ID_KEY = '@civis_device_id';
 
-export const supabaseUrl = (
-  process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://demo.supabase.co'
-).replace(/\/$/, '');
-
-export const supabaseAnonKey =
-  process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || 'demo-anon-key';
+const getSupabaseUrl = () => (process.env.EXPO_PUBLIC_SUPABASE_URL || '').trim().replace(/\/$/, '');
+const getSupabaseAnonKey = () => (process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '').trim();
+function requireSupabaseConfig(): { url: string; anonKey: string } {
+  const url = getSupabaseUrl();
+  if (!url) throw new Error('Accesso con account non configurato');
+  return { url, anonKey: getSupabaseAnonKey() };
+}
 
 let cachedToken: string | null = null;
+let cachedRefreshToken: string | null = null;
 let cachedDeviceId: string | null = null;
+
+type LogoutListener = () => void;
+const logoutListeners = new Set<LogoutListener>();
+
+export function onAuthLogout(cb: LogoutListener): () => void {
+  logoutListeners.add(cb);
+  return () => logoutListeners.delete(cb);
+}
+
+export function notifyAuthLogout(): void {
+  for (const cb of logoutListeners) {
+    try {
+      cb();
+    } catch {
+      // ignore errors in listeners
+    }
+  }
+}
 
 export async function getDeviceId(): Promise<string> {
   if (cachedDeviceId) return cachedDeviceId;
@@ -62,7 +83,79 @@ export async function setAuthToken(token: string | null): Promise<void> {
   }
 }
 
-export async function buildAuthHeaders(customToken?: string | null): Promise<Record<string, string>> {
+export async function getRefreshToken(): Promise<string | null> {
+  if (cachedRefreshToken) return cachedRefreshToken;
+  try {
+    const token = await AsyncStorage.getItem(REFRESH_TOKEN_KEY);
+    cachedRefreshToken = token;
+    return token;
+  } catch {
+    return null;
+  }
+}
+
+export async function setRefreshToken(token: string | null): Promise<void> {
+  cachedRefreshToken = token;
+  try {
+    if (token) {
+      await AsyncStorage.setItem(REFRESH_TOKEN_KEY, token);
+    } else {
+      await AsyncStorage.removeItem(REFRESH_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage errors in test / ephemeral environments
+  }
+}
+
+export async function signOut(): Promise<void> {
+  await setAuthToken(null);
+  await setRefreshToken(null);
+  notifyAuthLogout();
+}
+
+export async function refreshSession(): Promise<string | null> {
+  const currentRefreshToken = await getRefreshToken();
+  const url = getSupabaseUrl();
+  if (!currentRefreshToken || !url) {
+    await signOut();
+    return null;
+  }
+
+  try {
+    const r = await fetch(`${url}/auth/v1/token?grant_type=refresh_token`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: getSupabaseAnonKey(),
+      },
+      body: JSON.stringify({ refresh_token: currentRefreshToken }),
+    });
+
+    if (!r.ok) {
+      await signOut();
+      return null;
+    }
+
+    const data = await r.json();
+    if (data.access_token) {
+      await setAuthToken(data.access_token);
+      if (data.refresh_token) {
+        await setRefreshToken(data.refresh_token);
+      }
+      return data.access_token;
+    } else {
+      await signOut();
+      return null;
+    }
+  } catch {
+    await signOut();
+    return null;
+  }
+}
+
+export async function buildAuthHeaders(
+  customToken?: string | null,
+): Promise<Record<string, string>> {
   const token = customToken !== undefined ? customToken : await getAuthToken();
   const deviceId = await getDeviceId();
   const headers: Record<string, string> = {
@@ -75,11 +168,68 @@ export async function buildAuthHeaders(customToken?: string | null): Promise<Rec
   return headers;
 }
 
+export async function authedFetch(
+  urlOrPath: string,
+  init: RequestInit = {},
+  isRetry = false,
+): Promise<Response> {
+  const url =
+    urlOrPath.startsWith('http://') || urlOrPath.startsWith('https://')
+      ? urlOrPath
+      : `${apiUrl}${urlOrPath.startsWith('/') ? '' : '/'}${urlOrPath}`;
+
+  const authHeaders = await buildAuthHeaders();
+
+  const initHeaders: Record<string, string> = {};
+  if (init.headers) {
+    const rawHeaders = init.headers as any;
+    if (typeof rawHeaders.forEach === 'function') {
+      rawHeaders.forEach((value: string, key: string) => {
+        initHeaders[key] = value;
+      });
+    } else if (Array.isArray(rawHeaders)) {
+      for (const [k, v] of rawHeaders) {
+        initHeaders[k] = v;
+      }
+    } else {
+      Object.assign(initHeaders, rawHeaders);
+    }
+  }
+
+  const mergedHeaders: Record<string, string> = {
+    ...authHeaders,
+    ...initHeaders,
+  };
+
+  if (
+    init.body instanceof FormData ||
+    (typeof FormData !== 'undefined' && init.body && (init.body as any)._parts)
+  ) {
+    delete mergedHeaders['Content-Type'];
+  }
+
+  const response = await fetch(url, {
+    ...init,
+    headers: mergedHeaders,
+  });
+
+  if (response.status === 401) {
+    if (!isRetry) {
+      const newToken = await refreshSession();
+      if (newToken) {
+        return authedFetch(urlOrPath, init, true);
+      }
+    } else {
+      await signOut();
+    }
+  }
+
+  return response;
+}
+
 export async function getMe(signal?: AbortSignal): Promise<UtenteVista> {
-  const headers = await buildAuthHeaders();
-  const r = await fetch(`${apiUrl}/me`, {
+  const r = await authedFetch('/me', {
     method: 'GET',
-    headers,
     signal,
   });
   const data = await r.json();
@@ -94,11 +244,9 @@ export async function patchMe(
   signal?: AbortSignal,
 ): Promise<{ nome_visualizzato: string }> {
   const parsed = PatchMeRichiestaSchema.parse(richiesta);
-  const headers = await buildAuthHeaders();
-  const r = await fetch(`${apiUrl}/me`, {
+  const r = await authedFetch('/me', {
     method: 'PATCH',
     headers: {
-      ...headers,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(parsed),
@@ -129,12 +277,18 @@ export async function signUpWithEmail(
   email: string,
   password: string,
   options?: { nome_visualizzato?: string; referral_code?: string },
-): Promise<{ user: any; session: AuthSessionResponse | null }> {
-  const r = await fetch(`${supabaseUrl}/auth/v1/signup`, {
+): Promise<{
+  user: any;
+  session: AuthSessionResponse | null;
+  access_token?: string;
+  refresh_token?: string;
+}> {
+  const { url, anonKey } = requireSupabaseConfig();
+  const r = await fetch(`${url}/auth/v1/signup`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      apikey: supabaseAnonKey,
+      apikey: anonKey,
     },
     body: JSON.stringify({
       email,
@@ -149,9 +303,10 @@ export async function signUpWithEmail(
   if (!r.ok) {
     throw new Error(apiErrorMessage(data, 'Registrazione fallita.'));
   }
-  if (data.access_token) {
-    await setAuthToken(data.access_token);
-  }
+  const accessToken = data.session?.access_token ?? data.access_token;
+  const refreshToken = data.session?.refresh_token ?? data.refresh_token;
+  if (accessToken) await setAuthToken(accessToken);
+  if (refreshToken) await setRefreshToken(refreshToken);
   return data;
 }
 
@@ -159,11 +314,12 @@ export async function signInWithEmail(
   email: string,
   password: string,
 ): Promise<AuthSessionResponse> {
-  const r = await fetch(`${supabaseUrl}/auth/v1/token?grant_type=password`, {
+  const { url, anonKey } = requireSupabaseConfig();
+  const r = await fetch(`${url}/auth/v1/token?grant_type=password`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      apikey: supabaseAnonKey,
+      apikey: anonKey,
     },
     body: JSON.stringify({ email, password }),
   });
@@ -174,24 +330,65 @@ export async function signInWithEmail(
   if (data.access_token) {
     await setAuthToken(data.access_token);
   }
+  if (data.refresh_token) {
+    await setRefreshToken(data.refresh_token);
+  }
   return data;
 }
 
-export async function signOut(): Promise<void> {
-  await setAuthToken(null);
-}
-
 export async function requestPasswordReset(email: string): Promise<void> {
-  const r = await fetch(`${supabaseUrl}/auth/v1/recover`, {
+  const { url, anonKey } = requireSupabaseConfig();
+  const r = await fetch(`${url}/auth/v1/recover`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      apikey: supabaseAnonKey,
+      apikey: anonKey,
     },
     body: JSON.stringify({ email }),
   });
   const data = await r.json();
   if (!r.ok) {
     throw new Error(apiErrorMessage(data, 'Impossibile inviare il link di ripristino.'));
+  }
+}
+
+export async function deleteAccount(): Promise<void> {
+  const r = await authedFetch('/account/me', { method: 'DELETE' });
+  if (!r.ok && r.status !== 204 && r.status !== 404) {
+    const err = await r.json().catch(() => ({}));
+    throw new Error(apiErrorMessage(err, "Impossibile eliminare l'account."));
+  }
+  await signOut();
+}
+
+export interface AccountCourseItem {
+  extractionId: string;
+  title: string;
+  status: string;
+  createdAt?: string;
+  updatedAt?: string;
+  modulesCount?: number | null;
+  questionsCount?: number | null;
+  rigenerazioniUsate?: number;
+  maxRigenerazioni?: number;
+  rigenerazioniRimanenti?: number;
+}
+
+export async function getAccountCourses(): Promise<AccountCourseItem[]> {
+  const r = await authedFetch('/account/courses', { method: 'GET' });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    throw new Error(apiErrorMessage(data, 'Impossibile caricare i tuoi corsi.'));
+  }
+  return Array.isArray(data?.courses) ? (data.courses as AccountCourseItem[]) : [];
+}
+
+export async function deleteAccountCourse(extractionId: string): Promise<void> {
+  const r = await authedFetch(`/account/courses/${encodeURIComponent(extractionId)}`, {
+    method: 'DELETE',
+  });
+  if (!r.ok && r.status !== 204) {
+    const err = await r.json().catch(() => ({}));
+    throw new Error(apiErrorMessage(err, 'Impossibile eliminare il corso.'));
   }
 }

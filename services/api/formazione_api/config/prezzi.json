@@ -112,6 +112,34 @@
           "prezzoAPagamento": { "ingresso": 1.25, "ingressoCache": 0.125, "uscita": 10.00, "sogliaContestoLungo": 200000, "fonte": "https://ai.google.dev/gemini-api/docs/pricing" },
           "sogliaContestoLungo": null,
           "fonte": "https://ai.google.dev/gemini-api/docs/pricing", "lettoIl": "2026-10-30"
+        },
+        "gemini-4-neon": {
+          "ingresso": 3.00, "ingressoCache": 0.15, "uscita": 15.00,
+          "nota": "Solo piano a pagamento (nessun Free Tier): il tetto di spesa vede questi addebiti. Tariffa unica sull'intero contesto da 1.048.576 token; i token di ragionamento sono addebitati come uscita. Model ID: gemini-4-neon.",
+          "sogliaContestoLungo": null,
+          "fonte": "https://ai.google.dev/gemini-api/docs/pricing", "lettoIl": "2026-12-03"
+        }
+      }
+    },
+    "moonshot": {
+      "fonte": "https://platform.moonshot.ai/docs/pricing/chat",
+      "lettoIl": "2026-12-03",
+      "moltiplicatoreMassimo": {
+        "valore": 1,
+        "motivo": "Nessuna maggiorazione documentata per endpoint regionali o residenza dei dati.",
+        "fonte": "https://platform.moonshot.ai/docs/pricing/chat"
+      },
+      "sovraccaricoIngressoPerChiamata": {
+        "token": null,
+        "motivo": "Non pubblicato. Il confronto costi del pannello di sviluppo usa le tariffe dichiarate senza quota per chiamata.",
+        "fonte": "https://platform.moonshot.ai/docs/pricing/chat"
+      },
+      "modelli": {
+        "kimi-k3.1-pro": {
+          "ingresso": 2.00, "ingressoCache": 0.20, "uscita": 10.00,
+          "nota": "La serie K2 è in ritiro entro fine dicembre 2026 (kimi-k2.6 e kimi-k2.7-code a 0.95/4.00 non accettano nuovi utenti dal 31 ottobre 2026): il riferimento è K3.1 Pro. Cache automatica circa -90% sull'ingresso.",
+          "sogliaContestoLungo": null,
+          "fonte": "https://platform.moonshot.ai/docs/pricing/chat", "lettoIl": "2026-12-03"
         }
       }
     },

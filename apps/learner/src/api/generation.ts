@@ -1,6 +1,7 @@
 import { CourseSchema, type ConceptTree, type Course } from '@formazione/contracts';
 import { corsoDaLeggere } from '../state/lettura';
 import { apiUrl } from './documents';
+import { authedFetch } from './account';
 import { ErroreGenerazione, apiErrorMessage, blocchiSalvati } from './errors';
 import { corpoGenerazione, percorsoPreventivo } from '../state/generazione';
 export type GenerationConfig = {
@@ -29,9 +30,19 @@ export type GenerationEstimate = {
   totalChunks?: number;
   maxCostUsd?: string;
   upperBoundUsd?: string;
-  refusal?: { code: string; message: string };
+  // Contatore token e confronto costi del pannello di sviluppo (6 riquadri, spesa_generazione.py).
+  tokens?: { input: number; output: number; total: number };
+  modelCosts?: { label: string; provider: string; model: string; costUsd: string; free: boolean }[];
+  refusal?: { code: string; message: string; reason?: string };
   unreadPages?: number[];
   excludedPages?: number[];
+};
+// warnings ed excludedPages: avvisi della bozza ed esclusione delle pagine decisa dall'utente (esclusione_pagine.py).
+export type DraftUsage = {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cachedInputTokens?: number | null;
+  callCount?: number;
 };
 // warnings ed excludedPages: avvisi della bozza ed esclusione delle pagine decisa dall'utente (esclusione_pagine.py).
 export type Draft = {
@@ -41,9 +52,10 @@ export type Draft = {
   course: Course;
   warnings?: string[];
   excludedPages?: number[];
+  usage?: DraftUsage;
 };
 export async function generationConfig(): Promise<GenerationConfig> {
-  const r = await fetch(`${apiUrl}/generation/config`);
+  const r = await authedFetch('/generation/config');
   if (!r.ok) throw new Error('Configurazione AI non disponibile.');
   return r.json();
 }
@@ -51,7 +63,7 @@ export async function generationEstimate(
   id: string,
   escluse: number[] = [],
 ): Promise<GenerationEstimate> {
-  const r = await fetch(`${apiUrl}${percorsoPreventivo(id, escluse)}`);
+  const r = await authedFetch(percorsoPreventivo(id, escluse));
   const result = await r.json();
   if (!r.ok) throw new Error(apiErrorMessage(result, 'Preventivo non disponibile.'));
   return result;
@@ -66,7 +78,7 @@ export async function generateDraft(
   passingScoreCheck?: number,
   passingScoreGate?: number | null,
 ): Promise<Draft> {
-  const response = await fetch(`${apiUrl}/extractions/${id}/generate`, {
+  const response = await authedFetch(`/extractions/${id}/generate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(corpoGenerazione(title, acknowledgeWarnings, escluse, ricomincia, questionsPerCheck, passingScoreCheck, passingScoreGate)),
@@ -82,7 +94,7 @@ export async function generateDraft(
   return { ...result, course: CourseSchema.parse(result.course) };
 }
 export async function draftRequest(path: string, method = 'GET', body?: unknown): Promise<Draft> {
-  const response = await fetch(`${apiUrl}${path}`, {
+  const response = await authedFetch(path, {
     method,
     headers: { 'Content-Type': 'application/json' },
     ...(body ? { body: JSON.stringify(body) } : {}),
@@ -92,7 +104,7 @@ export async function draftRequest(path: string, method = 'GET', body?: unknown)
   return { ...result, course: corsoDaLeggere(result.course) };
 }
 export async function recoverDraft(id: string): Promise<Draft> {
-  const response = await fetch(`${apiUrl}/courses/${id}`);
+  const response = await authedFetch(`/courses/${id}`);
   if (response.status === 404) return draftRequest(`/drafts/${id}`);
   const result = await response.json();
   if (!response.ok) throw new Error(apiErrorMessage(result, 'Corso non recuperabile.'));
@@ -130,7 +142,7 @@ export async function fetchConceptTree(
 ): Promise<ConceptTree> {
   let response: Response;
   try {
-    response = await fetch(`${apiUrl}/extractions/${extractionId}/concept-tree`, {
+    response = await authedFetch(`/extractions/${extractionId}/concept-tree`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ excludePages }),

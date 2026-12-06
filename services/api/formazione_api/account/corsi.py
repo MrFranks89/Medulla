@@ -1,12 +1,14 @@
 """Gestione salvataggio corsi utente e contatore rigenerazioni (Ordine 15, Blocco E.2)."""
 from __future__ import annotations
 
-import sqlite3
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from .db import applica_migrazioni, db_transaction, open_db, resolve_db_path
+from .db import DB_OPERATIONAL_ERRORS, applica_migrazioni, db_transaction, open_db, resolve_db_path
+
+logger = logging.getLogger("formazione_api.account")
 
 # Costante unificata per piano, configurabile
 MAX_RIGENERAZIONI_PER_PIANO: dict[str, int] = {
@@ -31,12 +33,19 @@ def salva_corso_utente(
     extraction_id: str,
     piano: Optional[str] = None,
     stato: str = 'attivo',
+    tipo: str = 'corso',
 ) -> None:
-    """Registra o aggiorna un corso associato all'account utente."""
+    """Registra o aggiorna un corso o una riga di estrazione associata all'account utente."""
+    tipo_valido = 'estrazione' if tipo == 'estrazione' else 'corso'
     try:
         db_path = resolve_db_path(db_target)
         conn = open_db(db_path)
     except Exception:
+        logger.exception(
+            "salva_corso_utente: impossibile aprire il database (user_id=%s, extraction_id=%s)",
+            user_id,
+            extraction_id,
+        )
         return
     now = datetime.now(timezone.utc).isoformat()
     max_rig = max_rigenerazioni_piano(piano)
@@ -44,25 +53,25 @@ def salva_corso_utente(
     def _esegui() -> None:
         with db_transaction(conn):
             cur = conn.execute(
-                "SELECT extraction_id FROM corsi_utente WHERE extraction_id = ?",
-                (extraction_id,),
+                "SELECT extraction_id FROM corsi_utente WHERE extraction_id = ? AND user_id = ?",
+                (extraction_id, user_id),
             )
             if cur.fetchone():
                 conn.execute(
                     """
                     UPDATE corsi_utente
-                    SET user_id = ?, stato = ?, aggiornato_il = ?
-                    WHERE extraction_id = ?
+                    SET stato = ?, tipo = ?, aggiornato_il = ?
+                    WHERE extraction_id = ? AND user_id = ?
                     """,
-                    (user_id, stato, now, extraction_id),
+                    (stato, tipo_valido, now, extraction_id, user_id),
                 )
             else:
                 conn.execute(
                     """
-                    INSERT INTO corsi_utente (extraction_id, user_id, stato, creato_il, aggiornato_il)
-                    VALUES (?, ?, ?, ?, ?)
+                    INSERT INTO corsi_utente (extraction_id, user_id, stato, tipo, creato_il, aggiornato_il)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     """,
-                    (extraction_id, user_id, stato, now, now),
+                    (extraction_id, user_id, stato, tipo_valido, now, now),
                 )
             conn.execute(
                 """
@@ -75,11 +84,15 @@ def salva_corso_utente(
     try:
         try:
             _esegui()
-        except sqlite3.OperationalError:
+        except DB_OPERATIONAL_ERRORS:
             applica_migrazioni(conn)
             _esegui()
     except Exception:
-        pass
+        logger.exception(
+            "salva_corso_utente: errore scrittura database (user_id=%s, extraction_id=%s)",
+            user_id,
+            extraction_id,
+        )
     finally:
         conn.close()
 
@@ -97,6 +110,11 @@ def puo_rigenerare(
         db_path = resolve_db_path(db_target)
         conn = open_db(db_path)
     except Exception:
+        logger.exception(
+            "puo_rigenerare: impossibile aprire il database, ripiego consentito (user_id=%s, extraction_id=%s)",
+            user_id,
+            extraction_id,
+        )
         return (True, 0, DEFAULT_MAX_RIGENERAZIONI)
 
     def _esegui() -> tuple[bool, int, int]:
@@ -114,10 +132,15 @@ def puo_rigenerare(
     try:
         try:
             return _esegui()
-        except sqlite3.OperationalError:
+        except DB_OPERATIONAL_ERRORS:
             applica_migrazioni(conn)
             return _esegui()
     except Exception:
+        logger.exception(
+            "puo_rigenerare: errore lettura database, ripiego consentito (user_id=%s, extraction_id=%s)",
+            user_id,
+            extraction_id,
+        )
         return (True, 0, DEFAULT_MAX_RIGENERAZIONI)
     finally:
         conn.close()
@@ -136,6 +159,11 @@ def consuma_rigenerazione(
         db_path = resolve_db_path(db_target)
         conn = open_db(db_path)
     except Exception:
+        logger.exception(
+            "consuma_rigenerazione: impossibile aprire il database, ripiego consentito (user_id=%s, extraction_id=%s)",
+            user_id,
+            extraction_id,
+        )
         return (True, 1, DEFAULT_MAX_RIGENERAZIONI)
     now = datetime.now(timezone.utc).isoformat()
 
@@ -173,10 +201,15 @@ def consuma_rigenerazione(
     try:
         try:
             return _esegui()
-        except sqlite3.OperationalError:
+        except DB_OPERATIONAL_ERRORS:
             applica_migrazioni(conn)
             return _esegui()
     except Exception:
+        logger.exception(
+            "consuma_rigenerazione: errore aggiornamento database, ripiego consentito (user_id=%s, extraction_id=%s)",
+            user_id,
+            extraction_id,
+        )
         return (True, 1, DEFAULT_MAX_RIGENERAZIONI)
     finally:
         conn.close()
@@ -192,6 +225,7 @@ def elenco_corsi_utente(
         db_path = resolve_db_path(db_target)
         conn = open_db(db_path)
     except Exception:
+        logger.exception("elenco_corsi_utente: impossibile aprire il database (user_id=%s)", user_id)
         return []
 
     def _esegui() -> list[dict]:
@@ -201,8 +235,8 @@ def elenco_corsi_utente(
                    COALESCE(rc.rigenerazioni_usate, 0) AS rigenerazioni_usate,
                    COALESCE(rc.max_rigenerazioni, 3) AS max_rigenerazioni
             FROM corsi_utente cu
-            LEFT JOIN rigenerazioni_corsi rc ON cu.extraction_id = rc.extraction_id
-            WHERE cu.user_id = ? AND cu.stato != 'eliminato'
+            LEFT JOIN rigenerazioni_corsi rc ON cu.extraction_id = rc.extraction_id AND cu.user_id = rc.user_id
+            WHERE cu.user_id = ? AND cu.stato != 'eliminato' AND cu.tipo = 'corso'
             ORDER BY cu.aggiornato_il DESC
             """,
             (user_id,),
@@ -212,21 +246,43 @@ def elenco_corsi_utente(
         for r in righe:
             ext_id = r["extraction_id"]
             titolo = "Corso di formazione"
+            modules_count: int | None = None
+            questions_count: int | None = None
+            stato_corso = r['stato']
             if store is not None:
                 try:
-                    c = store.load(ext_id, 'course.json') or store.load(ext_id, 'draft.json')
-                    if c and 'course' in c and isinstance(c['course'], dict):
-                        titolo = c['course'].get('title', titolo)
-                    elif c and isinstance(c, dict):
-                        titolo = c.get('title', titolo)
+                    course_file = store.load(ext_id, 'course.json')
+                    draft_file = None if course_file else store.load(ext_id, 'draft.json')
+                    if course_file:
+                        stato_corso = 'published'
+                        c = course_file
+                    elif draft_file:
+                        stato_corso = 'draft'
+                        c = draft_file
+                    else:
+                        c = None
+                    course_obj = c.get('course') if isinstance(c, dict) and isinstance(c.get('course'), dict) else (c if isinstance(c, dict) else None)
+                    if course_obj:
+                        titolo = course_obj.get('title', titolo)
+                        if isinstance(course_obj.get('modules'), list):
+                            modules_count = len(course_obj['modules'])
+                        if isinstance(course_obj.get('questions'), list):
+                            questions_count = len(course_obj['questions'])
                 except Exception:
-                    pass
+                    logger.warning(
+                        "elenco_corsi_utente: metadati file non leggibili (user_id=%s, extraction_id=%s)",
+                        user_id,
+                        ext_id,
+                        exc_info=True,
+                    )
             corsi.append({
                 'extractionId': ext_id,
                 'title': titolo,
-                'status': r['stato'],
+                'status': stato_corso,
                 'createdAt': r['creato_il'],
                 'updatedAt': r['aggiornato_il'],
+                'modulesCount': modules_count,
+                'questionsCount': questions_count,
                 'rigenerazioniUsate': int(r['rigenerazioni_usate']),
                 'maxRigenerazioni': int(r['max_rigenerazioni']),
                 'rigenerazioniRimanenti': max(0, int(r['max_rigenerazioni']) - int(r['rigenerazioni_usate'])),
@@ -236,10 +292,79 @@ def elenco_corsi_utente(
     try:
         try:
             return _esegui()
-        except sqlite3.OperationalError:
+        except DB_OPERATIONAL_ERRORS:
             applica_migrazioni(conn)
             return _esegui()
     except Exception:
+        logger.exception("elenco_corsi_utente: errore lettura database (user_id=%s)", user_id)
         return []
     finally:
         conn.close()
+
+
+def elimina_corso_utente(
+    db_target: Path | str | None,
+    user_id: str,
+    extraction_id: str,
+    store=None,
+) -> bool:
+    """Marca un corso come eliminato per l'utente e rimuove i relativi file corso/bozza su disco."""
+    try:
+        db_path = resolve_db_path(db_target)
+        conn = open_db(db_path)
+    except Exception:
+        logger.exception(
+            "elimina_corso_utente: impossibile aprire il database (user_id=%s, extraction_id=%s)",
+            user_id,
+            extraction_id,
+        )
+        raise
+
+    now = datetime.now(timezone.utc).isoformat()
+
+    def _esegui() -> bool:
+        with db_transaction(conn):
+            cur = conn.execute(
+                "SELECT extraction_id FROM corsi_utente WHERE extraction_id = ? AND user_id = ? AND stato != 'eliminato'",
+                (extraction_id, user_id),
+            )
+            if not cur.fetchone():
+                return False
+            conn.execute(
+                "UPDATE corsi_utente SET stato = 'eliminato', aggiornato_il = ? WHERE extraction_id = ? AND user_id = ?",
+                (now, extraction_id, user_id),
+            )
+            return True
+
+    trovato = False
+    try:
+        try:
+            trovato = _esegui()
+        except DB_OPERATIONAL_ERRORS:
+            applica_migrazioni(conn)
+            trovato = _esegui()
+    except Exception:
+        logger.exception(
+            "elimina_corso_utente: errore database (user_id=%s, extraction_id=%s)",
+            user_id,
+            extraction_id,
+        )
+        raise
+    finally:
+        conn.close()
+
+    if trovato and store is not None:
+        for suffix in ('course.json', 'draft.json'):
+            try:
+                p = store.path(extraction_id, suffix)
+                if p.exists():
+                    p.unlink(missing_ok=True)
+            except Exception:
+                logger.warning(
+                    "elimina_corso_utente: errore rimozione file %s (user_id=%s, extraction_id=%s)",
+                    suffix,
+                    user_id,
+                    extraction_id,
+                    exc_info=True,
+                )
+    return trovato

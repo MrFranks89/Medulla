@@ -87,7 +87,9 @@ describe('GenerationPanel, ripresa dopo un errore', () => {
     const generazioni = server();
     let albero!: ReactTestRenderer.ReactTestRenderer;
     await act(async () => {
-      albero = ReactTestRenderer.create(<GenerationPanel extraction={estrazione} onDraft={() => {}} />);
+      albero = ReactTestRenderer.create(
+        <GenerationPanel extraction={estrazione} onDraft={() => {}} defaultTitle="Manuale.pdf" />,
+      );
     });
     await attendi();
     expect(pulsante(albero, 'Riprendi la generazione')).toHaveLength(0);
@@ -111,7 +113,7 @@ describe('GenerationPanel, ripresa dopo un errore', () => {
     await attendi();
     expect(generazioni[1]).toEqual(generazioni[0]);
     expect(generazioni[0]).toEqual({
-      title: 'Il mio corso',
+      title: 'Manuale',
       acknowledgeWarnings: false,
       excludePages: [],
       questionsPerCheck: 2,

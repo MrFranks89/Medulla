@@ -5,6 +5,7 @@ import {
 } from '@formazione/contracts';
 import { apiUrl } from './documents';
 import { apiErrorMessage } from './errors';
+import { authedFetch } from './account';
 
 export interface SendVoiceRecallParams {
   audio?: Blob | { uri: string; name: string; type: string };
@@ -37,7 +38,7 @@ export async function postVoiceRecall(
     formData.append('language', params.language);
   }
 
-  const r = await fetch(`${apiUrl}/extractions/${extractionId}/voice-recall`, {
+  const r = await authedFetch(`/extractions/${extractionId}/voice-recall`, {
     method: 'POST',
     body: formData,
     signal,
@@ -58,7 +59,7 @@ export async function previewVoiceRecall(
   body: VoiceRecallPreviewRequest,
   signal?: AbortSignal,
 ): Promise<VoiceRecallEstimate> {
-  const r = await fetch(`${apiUrl}/extractions/${extractionId}/voice-recall/preview`, {
+  const r = await authedFetch(`/extractions/${extractionId}/voice-recall/preview`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(body),

@@ -6,7 +6,43 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Generator
+from typing import Any, Generator
+
+from .db_mysql import MySQLConnectionAdapter, applica_migrazioni_mysql, open_mysql_db
+
+try:
+    import pymysql
+    DB_OPERATIONAL_ERRORS: tuple[type[BaseException], ...] = (
+        sqlite3.OperationalError,
+        pymysql.err.OperationalError,
+        pymysql.err.ProgrammingError,
+    )
+except ImportError:
+    DB_OPERATIONAL_ERRORS = (sqlite3.OperationalError,)
+
+
+def get_db_backend() -> str:
+    """Restituisce il backend DB configurato ('sqlite' o 'mysql').
+
+    Legge DB_BACKEND (Ordine 20), con ripiego su DB_ENGINE (M-05). Predefinito: 'sqlite'.
+    """
+    raw = os.getenv("DB_BACKEND")
+    if raw is None or not raw.strip():
+        raw = os.getenv("DB_ENGINE", "sqlite")
+    val = raw.strip().lower() or "sqlite"
+    if val not in {"sqlite", "mysql"}:
+        raise RuntimeError(f"DB_BACKEND non valido: {val!r}. Valori ammessi: 'sqlite', 'mysql'.")
+    return val
+
+
+def get_db_engine() -> str:
+    """Alias retrocompatibile per get_db_backend()."""
+    return get_db_backend()
+
+
+def is_db_connection(obj: Any) -> bool:
+    """True se obj è una connessione DB attiva (SQLite o MySQL adapter)."""
+    return isinstance(obj, (sqlite3.Connection, MySQLConnectionAdapter))
 
 MIGRAZIONE_001 = """
 CREATE TABLE IF NOT EXISTS utenti (
@@ -108,9 +144,22 @@ CREATE TABLE IF NOT EXISTS rigenerazioni_corsi (
 CREATE INDEX IF NOT EXISTS idx_rigenerazioni_corsi_user ON rigenerazioni_corsi(user_id);
 """
 
+MIGRAZIONE_003 = """
+CREATE TABLE IF NOT EXISTS utenti_eliminati (
+    user_id TEXT PRIMARY KEY,
+    eliminato_il TEXT NOT NULL
+);
+"""
+
+MIGRAZIONE_004 = """
+ALTER TABLE corsi_utente ADD COLUMN tipo TEXT NOT NULL DEFAULT 'corso' CHECK (tipo IN ('corso', 'estrazione'));
+"""
+
 MIGRAZIONI: list[tuple[int, str, str]] = [
     (1, "001_iniziale_tabelle_account_referral_duelli", MIGRAZIONE_001),
     (2, "002_rigenerazioni_corsi", MIGRAZIONE_002),
+    (3, "003_utenti_eliminati", MIGRAZIONE_003),
+    (4, "004_corsi_utente_tipo", MIGRAZIONE_004),
 ]
 
 
@@ -129,9 +178,11 @@ def resolve_db_path(target: Path | str | None = None) -> Path:
     return p
 
 
-def open_db(db_path: Path | str) -> sqlite3.Connection:
-    """Apre una connessione SQLite configurata con WAL e timeout."""
-    path = Path(db_path)
+def open_db(db_path: Path | str | None = None) -> sqlite3.Connection | MySQLConnectionAdapter:
+    """Apre una connessione DB secondo DB_ENGINE ('sqlite' con WAL o 'mysql' via PyMySQL)."""
+    if get_db_engine() == "mysql":
+        return open_mysql_db()
+    path = Path(db_path) if db_path is not None else resolve_db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), timeout=30.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
@@ -143,8 +194,24 @@ def open_db(db_path: Path | str) -> sqlite3.Connection:
 
 
 @contextmanager
-def db_transaction(conn: sqlite3.Connection) -> Generator[sqlite3.Connection, None, None]:
-    """Context manager che avvia una transazione BEGIN IMMEDIATE (se non già in transazione)."""
+def db_transaction(
+    conn: sqlite3.Connection | MySQLConnectionAdapter,
+) -> Generator[sqlite3.Connection | MySQLConnectionAdapter, None, None]:
+    """Context manager transazionale compatibile sia con SQLite (BEGIN IMMEDIATE) sia con MySQL."""
+    if isinstance(conn, MySQLConnectionAdapter):
+        is_outer = not conn.in_transaction
+        if is_outer:
+            conn.begin_transaction()
+        try:
+            yield conn
+            if is_outer:
+                conn.commit()
+        except Exception:
+            if is_outer:
+                conn.rollback()
+            raise
+        return
+
     is_outer = not conn.in_transaction
     if is_outer:
         conn.execute("BEGIN IMMEDIATE")
@@ -158,8 +225,51 @@ def db_transaction(conn: sqlite3.Connection) -> Generator[sqlite3.Connection, No
         raise
 
 
-def applica_migrazioni(conn: sqlite3.Connection) -> None:
-    """Applica in sequenza le migrazioni numerate mancanti."""
+def _ha_file_corso_su_disco(base_dir: Path, user_id: str, extraction_id: str) -> bool:
+    """Verifica se per l'ID esiste course.json o draft.json su disco (locale o per utente)."""
+    candidati = [
+        base_dir / f"{extraction_id}.course.json",
+        base_dir / f"{extraction_id}.draft.json",
+        base_dir / "utenti" / user_id / f"{extraction_id}.course.json",
+        base_dir / "utenti" / user_id / f"{extraction_id}.draft.json",
+        base_dir / "users" / user_id / f"{extraction_id}.course.json",
+        base_dir / "users" / user_id / f"{extraction_id}.draft.json",
+    ]
+    return any(p.exists() for p in candidati)
+
+
+def _classifica_tipo_corsi_esistenti(conn: sqlite3.Connection) -> None:
+    """Backfill migrazione 004: marca come 'estrazione' le righe prive di course.json/draft.json."""
+    db_file = ""
+    try:
+        for row in conn.execute("PRAGMA database_list").fetchall():
+            if row["name"] == "main":
+                db_file = row["file"] or ""
+                break
+    except Exception:
+        return
+    if not db_file:
+        return
+    base_dir = Path(db_file).parent
+    if not base_dir.exists():
+        return
+    righe = conn.execute("SELECT extraction_id, user_id FROM corsi_utente").fetchall()
+    for r in righe:
+        ext_id = r["extraction_id"]
+        uid = r["user_id"]
+        if not _ha_file_corso_su_disco(base_dir, uid, ext_id):
+            conn.execute(
+                "UPDATE corsi_utente SET tipo = 'estrazione' WHERE extraction_id = ?",
+                (ext_id,),
+            )
+
+
+def applica_migrazioni(conn: sqlite3.Connection | MySQLConnectionAdapter) -> None:
+    """Applica in sequenza le migrazioni numerate mancanti (SQLite o MySQL)."""
+    if isinstance(conn, MySQLConnectionAdapter):
+        applica_migrazioni_mysql(conn)
+        return
+
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS schema_version (
@@ -175,6 +285,8 @@ def applica_migrazioni(conn: sqlite3.Connection) -> None:
     for versione, nome, sql in MIGRAZIONI:
         if versione not in applicate:
             conn.executescript(sql)
+            if versione == 4:
+                _classifica_tipo_corsi_esistenti(conn)
             adesso = datetime.now(timezone.utc).isoformat()
             conn.execute(
                 "INSERT INTO schema_version (version, nome, applicato_il) VALUES (?, ?, ?)",
@@ -182,8 +294,8 @@ def applica_migrazioni(conn: sqlite3.Connection) -> None:
             )
 
 
-def inizializza_db(db_path: Path | str) -> None:
-    """Inizializza il file di database e applica le migrazioni."""
+def inizializza_db(db_path: Path | str | None = None) -> None:
+    """Inizializza il database (SQLite o MySQL) e applica le migrazioni."""
     conn = open_db(db_path)
     try:
         applica_migrazioni(conn)

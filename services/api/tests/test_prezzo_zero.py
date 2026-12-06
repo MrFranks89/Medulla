@@ -19,16 +19,23 @@ from test_openai_compat_provider import OPENAI_VERO, completamento
 from test_anthropic_provider import draft_json
 
 MODELLI_GEMINI = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-pro']
+# gemini-4-neon è a pagamento (3/15 USD per milione di token, dal 18 novembre 2026): entra nel
+# confronto costi del pannello di sviluppo, non fra i modelli a prezzo zero.
+MODELLI_GEMINI_A_PAGAMENTO = ['gemini-4-neon']
 
 
 def test_i_modelli_gemini_sono_a_prezzo_zero_dichiarato():
     listino = carica(PREZZI)
-    assert [m for f, m in modelli(listino) if f == 'gemini'] == MODELLI_GEMINI
+    gemini = [m for f, m in modelli(listino) if f == 'gemini']
+    assert gemini == MODELLI_GEMINI + MODELLI_GEMINI_A_PAGAMENTO
     for modello in MODELLI_GEMINI:
         p = prezzo(listino, 'gemini', modello)
         assert p.gratuito and p.sovraccarico_ingresso is None
         voce = listino['fornitori']['gemini']['modelli'][modello]
         assert voce['piano'] == 'gratuito' and voce['condizione'] and voce['prezzoAPagamento']['fonte']
+    for modello in MODELLI_GEMINI_A_PAGAMENTO:
+        p = prezzo(listino, 'gemini', modello)
+        assert not p.gratuito and p.ingresso > 0 and p.uscita > 0
 
 
 def listino_con(voce_modello: dict) -> dict:
@@ -117,10 +124,12 @@ def test_impostazioni_elencano_i_modelli_gemini_selezionabili():
     stato = impostazioni.stato()
     (voce,) = [f for f in stato['providers'] if f['id'] == 'gemini']
     assert voce['label'] == 'Gemini'
-    assert [m['id'] for m in voce['models']] == MODELLI_GEMINI
-    assert all(m['inputUsdPerMTok'] == '0' and m['outputUsdPerMTok'] == '0' for m in voce['models'])
-    # Selezionabile e non rifiutata dal tetto: nessun avviso di quota non misurata.
-    assert voce['notice'] is None
+    assert [m['id'] for m in voce['models']] == MODELLI_GEMINI + MODELLI_GEMINI_A_PAGAMENTO
+    gratuiti = [m for m in voce['models'] if m['id'] in MODELLI_GEMINI]
+    assert all(m['inputUsdPerMTok'] == '0' and m['outputUsdPerMTok'] == '0' for m in gratuiti)
+    # Con gemini-4-neon (a pagamento, quota per chiamata non misurata) il fornitore non è più «tutto
+    # gratuito»: l'avviso compare. I modelli gratuiti restano generabili (limiteCompleto, prezzo 0).
+    assert voce['notice'] is not None and 'non misurata' in voce['notice']
     # Avviso sui dati del piano gratuito, solo per i fornitori gratuiti.
     assert voce['dataNotice'] == impostazioni.AVVISI_DATI['gemini']
     assert 'materiale pubblico' in voce['dataNotice'] and 'revisori' in voce['dataNotice']

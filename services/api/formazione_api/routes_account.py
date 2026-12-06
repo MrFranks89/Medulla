@@ -1,8 +1,10 @@
 """Rotte per la gestione dell'account utente (GET /me, PATCH /me, GET /auth/config)."""
 from __future__ import annotations
 
+import logging
+import shutil
 from pathlib import Path
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from .account.auth import utente_corrente
 from .account.config import (
@@ -11,10 +13,11 @@ from .account.config import (
     get_supabase_url,
     is_auth_required,
 )
-from .account.corsi import elenco_corsi_utente
+from .account.corsi import elenco_corsi_utente, elimina_corso_utente
 from .account.db import resolve_db_path
 from .account.modelli import PatchMeRichiesta, Utente, UtenteVista
-from .account.repo_utenti import aggiorna_nome_visualizzato, conta_corsi_utente
+from .account.repo_utenti import aggiorna_nome_visualizzato, conta_corsi_utente, elimina_utente_completo
+from .storage import get_user_store
 
 router = APIRouter(tags=["account"])
 public_router = APIRouter(tags=["auth"])
@@ -38,6 +41,7 @@ def get_auth_config() -> dict[str, str | bool | None]:
     }
 
 
+@router.get("/account/me", response_model=UtenteVista)
 @router.get("/me", response_model=UtenteVista)
 def get_me(request: Request, utente: Utente = Depends(utente_corrente)) -> UtenteVista:
     """Restituisce la vista dell'utente corrente e i limiti applicati."""
@@ -122,4 +126,72 @@ def get_account_courses(
     base_dir = store.base_root if store else None
     db_path = resolve_db_path(base_dir)
     user_id = utente.user_id if is_auth_required() else "local"
+    if is_auth_required() and utente and utente.user_id != "local" and store is not None:
+        store = store.per_utente(utente.user_id)
     return {"courses": elenco_corsi_utente(db_path, user_id, store=store)}
+
+
+@router.delete("/account/courses/{extraction_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_account_course(
+    extraction_id: str,
+    request: Request,
+    utente: Utente = Depends(utente_corrente),
+) -> Response:
+    """Elimina un corso dall'account dell'utente corrente e rimuove i relativi file su disco."""
+    store = getattr(request.app.state, "store", None)
+    base_dir = store.base_root if store else None
+    db_path = resolve_db_path(base_dir)
+    user_id = utente.user_id if is_auth_required() else "local"
+    user_store = get_user_store(request, utente) if store is not None else None
+    try:
+        eliminato = elimina_corso_utente(db_path, user_id, extraction_id, store=user_store)
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail={"code": "DB_ERROR", "message": "Errore interno durante l'eliminazione del corso."},
+        )
+    if not eliminato:
+        raise HTTPException(status_code=404, detail={"code": "COURSE_NOT_FOUND", "message": "Corso non trovato."})
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete("/account/me", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
+def delete_me(
+    request: Request,
+    utente: Utente = Depends(utente_corrente),
+) -> Response:
+    """Elimina completamente l'account dell'utente corrente e cancella i suoi file su disco."""
+    if not is_auth_required() or utente.user_id == "local":
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "AUTH_REQUIRED_FOR_FEATURE",
+                "message": "Operazione non disponibile in modalità locale senza autenticazione.",
+            },
+        )
+
+    store = getattr(request.app.state, "store", None)
+    base_dir = store.base_root if store else None
+    db_path = resolve_db_path(base_dir)
+
+    # 1. Eliminazione dati da SQLite e inserimento in utenti_eliminati
+    elimina_utente_completo(db_path, utente.user_id)
+
+    # 2. Rimozione fisica della cartella dati utente su disco
+    user_store = get_user_store(request, utente)
+    if user_store and user_store.root.exists():
+        # Salvaguardia: non cancellare mai base_root
+        if store and user_store.root != store.base_root:
+            shutil.rmtree(user_store.root, ignore_errors=True)
+
+    # 3. Credenziali sul servizio di autenticazione esterno: non cancellabili
+    #    con la sola chiave client. Si registra una richiesta per l'amministratore.
+    logging.getLogger(__name__).warning(
+        "Richiesta eliminazione credenziali auth per utente %s: "
+        "rimozione da completare dall'amministratore sul servizio di autenticazione.",
+        utente.user_id,
+    )
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+

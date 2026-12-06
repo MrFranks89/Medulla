@@ -17,6 +17,7 @@ from .generation.causa import errore_fornitore
 from .generation.validazione import crea_valutatore_orale
 from .measurement.guardia import adesso
 from .routes import read_record
+from .storage import get_user_store
 from .spesa_generazione import (
     GENERAZIONE_IN_CORSO,
     SpesaRifiuto,
@@ -107,7 +108,7 @@ def _risolvi_scope_e_dati(tree: dict, branch_id: str | None, node_id: str | None
 @router.post('/extractions/{identifier}/voice-recall/preview', response_model=VoiceRecallEstimate)
 async def preview_voice_recall(identifier: str, body: VoiceRecallPreviewRequest, request: Request):
     """Calcola la stima preventiva di spesa per la sessione di voice recall."""
-    store = request.app.state.store
+    store = get_user_store(request)
     extraction = read_record(store, identifier, 'extraction.json')
     try:
         tree_record = store.read(identifier, 'concept-tree.json')
@@ -176,7 +177,7 @@ async def esegui_voice_recall(
     if not branchId and not nodeId:
         raise HTTPException(422, detail={'code': 'SCOPE_MANCANTE', 'message': 'Specificare almeno branchId o nodeId.'})
 
-    store = request.app.state.store
+    store = get_user_store(request)
     extraction = read_record(store, identifier, 'extraction.json')
     try:
         tree_record = store.read(identifier, 'concept-tree.json')

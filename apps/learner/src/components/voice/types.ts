@@ -8,4 +8,5 @@ export interface VoiceRecallReport {
   missing: string[];
   advice: string;
   warnings?: string[];
+  isLocalIndicative?: boolean;
 }

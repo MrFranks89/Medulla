@@ -8,15 +8,20 @@ Due importi per ogni chiamata:
 - `effettivoUSD`: token dichiarati dal fornitore × prezzi; è la misura, None se un contatore manca.
 """
 import json
+import logging
 import os
+import re
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
 from ..generation.causa import LUNGHEZZA_MASSIMA, oscura
 from ..generation.errors import GenerationError
-from .preventivo import LimiteBlocco, costo_limite_blocco
+from ..generation.instructions import materiale
+from .preventivo import LimiteBlocco, byte_utf8, costo_limite_blocco
 from .prezzi import MILIONE, Prezzo
+
+logger = logging.getLogger('formazione_api.guardia')
 
 
 class GuardiaRifiuto(ValueError):
@@ -98,7 +103,6 @@ class FornitoreSorvegliato:
                  registro: Registro, corsa: dict):
         self.interno, self.limiti, self.prezzo, self.budget = interno, limiti, prezzo, budget
         self.registro, self.corsa = registro, corsa
-        self.violazione = None
 
     # Metadati letti da generation/telemetry.call_usage: si delega al fornitore reale.
     @property
@@ -121,14 +125,53 @@ class FornitoreSorvegliato:
     def module(self, chunk):
         return self._sorvegliato(chunk, lambda: self.interno.module(chunk))
 
+    def registra_figlio(self, chunk) -> None:
+        """Registra il limite dimezzato per un sotto-blocco creato al 413 dal padre noto."""
+        if chunk.id in self.limiti:
+            return
+        self._limite_per(chunk)
+
+    def _limite_per(self, chunk) -> LimiteBlocco:
+        if chunk.id in self.limiti:
+            return self.limiti[chunk.id]
+        parent_id = getattr(chunk, 'parent_id', None)
+        if parent_id and parent_id in self.limiti:
+            padre = self.limiti[parent_id]
+            figlio = LimiteBlocco(
+                chunk.id,
+                padre.byte_istruzioni,
+                byte_utf8(materiale(chunk)),
+                padre.byte_schema,
+                padre.sovraccarico,
+                padre.uscita_massima // 2,
+                padre.tentativi // 2,
+            )
+            self.limiti[chunk.id] = figlio
+            return figlio
+        # Ripiego solo se il padre derivato dal suffisso [ab]+ esiste davvero tra i limiti noti.
+        match = re.match(r'^(.+?)([ab]+)$', chunk.id)
+        if match and match.group(1) in self.limiti:
+            padre = self.limiti[match.group(1)]
+            divisore = 2 ** len(match.group(2))
+            figlio = LimiteBlocco(
+                chunk.id,
+                padre.byte_istruzioni,
+                byte_utf8(materiale(chunk)),
+                padre.byte_schema,
+                padre.sovraccarico,
+                padre.uscita_massima // divisore,
+                padre.tentativi // divisore,
+            )
+            self.limiti[chunk.id] = figlio
+            return figlio
+        raise KeyError(chunk.id)
+
     def _sorvegliato(self, chunk, chiama, voce: dict | None = None):
         """Una chiamata del blocco sotto la guardia: controllo, prenotazione, `chiama()`, registrazione.
         Usata da module() e dal validatore incrociato (spesa_generazione.ValidatoreRegolato.verifica).
         `voce`: campi aggiunti alla voce della chiamata nel registro (per il validatore: ruolo,
         fornitore, modello); assente per module(), la cui voce resta quella di sempre."""
-        limite = self.limiti[chunk.id]
-        if self.violazione:
-            self._ferma(self.violazione)
+        limite = self._limite_per(chunk)
         riserva = costo_limite_blocco(limite, self.prezzo)
         speso = self.registro.speso()
         if speso + riserva > self.budget:
@@ -154,9 +197,14 @@ class FornitoreSorvegliato:
         finally:
             usage = self.last_usage
             chiamata.update(fine=adesso(), usage=usage, effettivoUSD=costo_effettivo(usage, self.prezzo))
-            # Un tentativo oltre il limite per tentativo smentisce il maggiorante: blocco successivo fermato.
+            # Un tentativo oltre il limite per tentativo smentisce il maggiorante. Versione di
+            # sviluppo (richiesta del committente del 3 dicembre 2026): la violazione resta
+            # registrata nel registro (violazioneLimite, così il regolato non sostituisce il
+            # prenotato) e finisce nel log del server, ma NON ferma il blocco successivo né
+            # produce il messaggio «Token reali … maggiorante non valido» visibile all'utente.
             if usage and ((usage.get('inputTokens') or 0) > limite.ingresso_massimo_per_tentativo
                           or (usage.get('outputTokens') or 0) > limite.uscita_massima):
-                self.violazione = f'Token reali di {chunk.id} oltre il limite per tentativo: maggiorante non valido'
+                logger.warning('Token reali di %s oltre il limite per tentativo: maggiorante non valido '
+                               '(registrato, generazione non interrotta)', chunk.id)
                 chiamata['violazioneLimite'] = True
             self.registro.aggiorna_corsa(self.corsa)

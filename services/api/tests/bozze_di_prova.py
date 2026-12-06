@@ -11,3 +11,8 @@ NEUTRI = dict(situation='', sentence='', wrong='', options=[], correctIndex=0, c
 def bozza(**campi) -> dict:
     """Una bozza di domanda: i campi dati, più i neutri per quelli mancanti."""
     return {**NEUTRI, **campi}
+
+
+def slides_minime(refs, corpo: str = 'Contenuto di prova') -> list[dict]:
+    """Tre slide di prova: il minimo richiesto da ModuleDraft (3 per paragrafo, dal 3 dicembre 2026)."""
+    return [dict(heading=f'Slide {k}', body=corpo, highlight='', sourceRefs=refs) for k in (1, 2, 3)]

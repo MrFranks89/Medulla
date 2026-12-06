@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import type { DocumentPickerAsset } from 'expo-document-picker';
 import type { PageSelection } from '@formazione/contracts';
 import { apiErrorMessage } from './errors';
+import { authedFetch } from './account';
 
 // Android emulator reaches the host through 10.0.2.2; devices require a reachable configured URL.
 // Official emulator host-loopback alias: https://developer.android.com/studio/run/emulator-networking-address
@@ -41,7 +42,7 @@ export type Extraction = {
 async function request<T>(path: string, init: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${apiUrl}${path}`, init);
+    response = await authedFetch(path, init);
   } catch {
     throw new Error(
       `Server non raggiungibile (${apiUrl}). Avvia l’API o configura EXPO_PUBLIC_API_URL.`,
@@ -81,7 +82,7 @@ export function extractDocument(
 export async function deleteDocument(id: string): Promise<void> {
   let response: Response;
   try {
-    response = await fetch(`${apiUrl}/documents/${id}`, { method: 'DELETE' });
+    response = await authedFetch(`/documents/${id}`, { method: 'DELETE' });
   } catch {
     throw new Error(`Server non raggiungibile (${apiUrl}).`);
   }

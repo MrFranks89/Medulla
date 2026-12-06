@@ -22,6 +22,20 @@ export function FlashcardDeck({
   const [sessionXp, setSessionXp] = useState(0);
   const [isCompleted, setIsCompleted] = useState(false);
 
+  if (!cards || cards.length === 0) {
+    return (
+      <View style={[styles.box, dark && { backgroundColor: C.surfaceDark, borderColor: C.border }]}>
+        <Text style={[styles.title, dark && { color: C.text }]}>Nessuna flashcard disponibile</Text>
+        <Text style={[styles.desc, dark && { color: C.textMuted }]}>
+          Genera prima la mappa concettuale o un corso per creare le flashcard del documento.
+        </Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Chiudi Mazzo Flashcard" onPress={onClose} style={styles.primaryBtn}>
+          <Text style={styles.primaryBtnText}>Torna alla panoramica</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
   const card = cards[currentIdx % cards.length];
   const progressText = `Carta ${currentIdx + 1} di ${cards.length}`;
 

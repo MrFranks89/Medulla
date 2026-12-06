@@ -15,6 +15,7 @@ import {
   type GenerationConfig,
   type GenerationEstimate,
   type Draft,
+  type DraftUsage,
 } from '../api/generation';
 import { ErroreGenerazione, type BlocchiSalvati } from '../api/errors';
 import {
@@ -31,6 +32,15 @@ import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
 import type { Extraction } from '../api/documents';
 import { Button, Notice, useUiStyles, colors } from './ui';
 import { EstimateCard } from './EstimateCard';
+import { RiquadriSviluppo } from './RiquadriSviluppo';
+
+/** Titolo iniziale del corso: il nome del libro o del file immesso dall'utente, senza estensione.
+ * Solo se il nome non è leggibile il campo resta bianco (richiesta del committente del 3 dicembre 2026). */
+export function titoloDaNomeFile(nome?: string | null): string {
+  if (!nome) return '';
+  const base = nome.replace(/\.[A-Za-z0-9]{1,8}$/, '').trim();
+  return base;
+}
 
 export function GenerationPanel({
   extraction,
@@ -39,6 +49,7 @@ export function GenerationPanel({
   onExcludedPagesChange,
   passingScoreCheck,
   passingScoreGate,
+  defaultTitle,
 }: {
   extraction: Extraction;
   onDraft: (draft: Draft) => void;
@@ -46,16 +57,19 @@ export function GenerationPanel({
   onExcludedPagesChange?: (pages: number[]) => void;
   passingScoreCheck?: number;
   passingScoreGate?: number | null;
+  defaultTitle?: string | null;
 }) {
   const C = usePalette(), { dark } = useTheme(), s = useUiStyles();
   const [config, setConfig] = useState<GenerationConfig | null>(null);
   const [error, setError] = useState('');
-  const [title, setTitle] = useState('Il mio corso');
+  const [title, setTitle] = useState(() => titoloDaNomeFile(defaultTitle));
   const [ack, setAck] = useState(false);
   const [busy, setBusy] = useState(false);
   const [questionsPerCheck, setQuestionsPerCheck] = useState<1 | 2 | 3>(2);
   const [estimate, setEstimate] = useState<GenerationEstimate | null>(null);
   const [internalEscluse, setInternalEscluse] = useState<number[]>([]);
+  // Token davvero spesi dall'ultima generazione riuscita (contatore del pannello di sviluppo).
+  const [spesi, setSpesi] = useState<DraftUsage | null>(null);
   // Esito dell'ultima generazione fallita: tenuto a parte da `error`, che refresh() azzera.
   const [fallita, setFallita] = useState<{ messaggio: string; ripresa: BlocchiSalvati | null } | null>(
     null,
@@ -124,7 +138,10 @@ export function GenerationPanel({
     setFallita(null);
     try {
       const draft = await generateDraft(extraction.id, title, ack, escluseRef.current, ricomincia, questionsPerCheck, passingScoreCheck, passingScoreGate);
-      if (alive.current) onDraft(draft);
+      if (alive.current) {
+        setSpesi(draft.usage ?? null);
+        onDraft(draft);
+      }
     } catch (e) {
       if (!alive.current) return;
       setFallita({
@@ -278,6 +295,8 @@ export function GenerationPanel({
           />
         )}
       </View>
+
+      <RiquadriSviluppo estimate={estimate} spesi={spesi} />
 
       <Text style={s.muted}>
         La generazione può richiedere alcuni minuti. Il corso sarà salvato nel tuo account.

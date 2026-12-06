@@ -65,18 +65,48 @@ it('blocks when the estimate is unavailable, refused or not loaded without revea
     bloccante: true,
   });
 
-  const rifiutata = testoPreventivo({
+  const rifiutataBudget = testoPreventivo({
     available: true,
     allowed: false,
     model: 'm',
     chunks: 2,
     maxCostUsd: '0.20',
-    refusal: { code: 'over_course_limit', message: 'Oltre il limite per corso.' },
+    refusal: { code: 'over_budget', message: 'Tetto cumulativo raggiunto.' },
   });
-  expect(rifiutata).toEqual({
+  expect(rifiutataBudget).toEqual({
     testo: 'La generazione non è disponibile al momento: riprova più tardi.',
     bloccante: true,
   });
+
+  const troppoGrandeCodice = testoPreventivo({
+    available: false,
+    allowed: false,
+    refusal: { code: 'document_too_large', message: 'Troppi blocchi.' },
+  });
+  expect(troppoGrandeCodice).toEqual({
+    testo:
+      'Il documento è troppo grande per una generazione unica: seleziona un capitolo o un intervallo di pagine più piccolo.',
+    bloccante: true,
+  });
+
+  const troppoGrandeCorso = testoPreventivo({
+    available: true,
+    allowed: false,
+    model: 'm',
+    chunks: 25,
+    maxCostUsd: '0.90',
+    refusal: {
+      code: 'over_course_limit',
+      reason: 'document_too_large',
+      message: 'Costo massimo 0.90 USD oltre il limite per corso di 0.50 USD.',
+    },
+  });
+  expect(troppoGrandeCorso).toEqual({
+    testo:
+      'Il documento è troppo grande per una generazione unica: seleziona un capitolo o un intervallo di pagine più piccolo.',
+    bloccante: true,
+  });
+  expect(troppoGrandeCorso.testo).not.toMatch(/usd|\$|0\.90|0\.50|budget|token/i);
 });
 
 it('lists unread and excluded pages', () => {

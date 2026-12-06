@@ -181,7 +181,7 @@
           "items": {
             "$ref": "#/$defs/SlideDraft"
           },
-          "minItems": 1
+          "description": "{minItems: 3}"
         },
         "questions": {
           "type": "array",

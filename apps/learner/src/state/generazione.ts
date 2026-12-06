@@ -12,12 +12,36 @@ export function messaggioConfigurazione(config: GenerationConfig | null): string
   return 'Il servizio di generazione non è attivo: contatta l’amministratore.';
 }
 
+const CODICI_DIMENSIONE_ECCESSIVA = new Set([
+  'document_too_large',
+  'over_course_limit',
+  'budget_exceeded',
+]);
+
+export const MESSAGGIO_DOCUMENTO_TROPPO_GRANDE =
+  'Il documento è troppo grande per una generazione unica: seleziona un capitolo o un intervallo di pagine più piccolo.';
+
+function eRifiutoPerDimensione(stima: GenerationEstimate): boolean {
+  const code = stima.refusal?.code;
+  const reason = stima.refusal?.reason;
+  return (
+    (typeof code === 'string' && CODICI_DIMENSIONE_ECCESSIVA.has(code)) ||
+    reason === 'document_too_large'
+  );
+}
+
 /** Riga informativa del preventivo sopra la generazione; `bloccante` se il server rifiuta la richiesta. */
 export function testoPreventivo(stima: GenerationEstimate | null): {
   testo: string;
   bloccante: boolean;
 } {
   if (!stima) return { testo: 'Preparazione in corso…', bloccante: true };
+  if ((!stima.available || !stima.allowed) && eRifiutoPerDimensione(stima)) {
+    return {
+      testo: MESSAGGIO_DOCUMENTO_TROPPO_GRANDE,
+      bloccante: true,
+    };
+  }
   if (!stima.available || !stima.maxCostUsd) {
     return {
       testo: 'La generazione non è disponibile al momento: riprova più tardi.',

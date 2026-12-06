@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, jest, test } from '@jest/globals';
 import vecchio from '../../../../services/api/tests/fixtures/corso-prima-delle-regole.json';
 import { draftRequest, recoverDraft } from './generation';
+import { setAuthToken } from './account';
 
 const risposta = (status: number, corpo: unknown) =>
   ({ ok: status < 400, status, json: async () => corpo }) as Response;
@@ -40,5 +41,18 @@ describe('riapertura di un corso vecchio', () => {
       risposta(200, { id: 'c1', status: 'draft', revision: 2, course: vecchio }),
     ) as unknown as typeof global.fetch;
     expect((await draftRequest('/drafts/c1')).revision).toBe(2);
+  });
+  test('invio header Authorization e X-Device-Id', async () => {
+    await setAuthToken('token-jest-test');
+    let capturedHeaders: Record<string, string> = {};
+    const fetch = jest.fn(async (_url: string, init?: RequestInit) => {
+      capturedHeaders = (init?.headers as Record<string, string>) || {};
+      return risposta(200, { id: 'c1', status: 'published', revision: 2, course: vecchio });
+    });
+    global.fetch = fetch as unknown as typeof global.fetch;
+    await recoverDraft('c1');
+    expect(capturedHeaders['Authorization']).toBe('Bearer token-jest-test');
+    expect(capturedHeaders['X-Device-Id']).toBeDefined();
+    await setAuthToken(null);
   });
 });

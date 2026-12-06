@@ -1,8 +1,10 @@
 import json
 import re
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
+from .account.config import is_auth_required
 from .account.percorsi import radice_utente
 
 
@@ -32,3 +34,18 @@ class Store:
 
     def read(self, identifier, suffix):
         return json.loads(self.path(identifier, suffix).read_text(encoding='utf-8'))
+
+    def load(self, identifier, suffix):
+        try:
+            return self.read(identifier, suffix)
+        except (FileNotFoundError, ValueError, OSError):
+            return None
+
+
+def get_user_store(request: Any, utente: Any = None) -> Store:
+    store: Store = getattr(getattr(request, 'app', None), 'state', request).store
+    if utente is None:
+        utente = getattr(getattr(request, 'state', None), 'utente', None)
+    if is_auth_required() and utente and getattr(utente, 'user_id', None) != 'local':
+        return store.per_utente(utente.user_id)
+    return store

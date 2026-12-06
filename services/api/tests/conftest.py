@@ -9,3 +9,4 @@ import tempfile
 from pathlib import Path
 
 os.environ['FORMAZIONE_ENV_FILE'] = str(Path(tempfile.gettempdir()) / 'formazione-test' / 'env-dei-test-inesistente')
+os.environ.setdefault('AUTH_REQUIRED', 'false')

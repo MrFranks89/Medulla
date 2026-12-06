@@ -176,7 +176,7 @@
       "items": {
         "$ref": "#/$defs/SlideDraft"
       },
-      "minItems": 1,
+      "minItems": 3,
       "title": "Slides",
       "type": "array"
     },

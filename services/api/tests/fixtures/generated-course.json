@@ -41,6 +41,26 @@
                 "page-202"
               ],
               "id": "slide-1-1"
+            },
+            {
+              "heading": "Dettagli",
+              "body": "Contenuto di prova",
+              "highlight": "",
+              "sourceRefs": [
+                "page-201",
+                "page-202"
+              ],
+              "id": "slide-1-2"
+            },
+            {
+              "heading": "Esempio",
+              "body": "Contenuto di prova",
+              "highlight": "",
+              "sourceRefs": [
+                "page-201",
+                "page-202"
+              ],
+              "id": "slide-1-3"
             }
           ],
           "questionIds": [
@@ -88,6 +108,24 @@
                 "page-202"
               ],
               "id": "slide-2-1"
+            },
+            {
+              "heading": "Dettagli",
+              "body": "Contenuto di prova",
+              "highlight": "",
+              "sourceRefs": [
+                "page-202"
+              ],
+              "id": "slide-2-2"
+            },
+            {
+              "heading": "Esempio",
+              "body": "Contenuto di prova",
+              "highlight": "",
+              "sourceRefs": [
+                "page-202"
+              ],
+              "id": "slide-2-3"
             }
           ],
           "questionIds": [
@@ -114,7 +152,7 @@
           "question-2-7",
           "question-2-8"
         ],
-        "mode": "practice",
+        "mode": "gate",
         "passingScore": 5,
         "maxAttempts": null
       }

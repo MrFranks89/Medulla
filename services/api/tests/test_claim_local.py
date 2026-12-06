@@ -121,7 +121,10 @@ def test_claim_local_rifiuta_utente_con_corsi_senza_force(tmp_path):
     uid = "00000000-0000-4000-8000-000000000340"
     get_or_create_utente(conn, uid, "gia_corsi@ex.com")
     # Inserisci un corso esistente per questo utente
-    conn.execute("INSERT INTO corsi_utente VALUES ('prev_course', ?, 'attivo', '', '')", (uid,))
+    conn.execute(
+        "INSERT INTO corsi_utente (extraction_id, user_id, stato, creato_il, aggiornato_il) VALUES ('prev_course', ?, 'attivo', '', '')",
+        (uid,),
+    )
     conn.commit()
     conn.close()
 

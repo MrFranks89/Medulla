@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Valida
 
 from .generation.models import Course
 from .routes import read_record
+from .storage import get_user_store
 
 router = APIRouter()
 # Covers the entire read/validate/write sequence for all editing endpoints in this
@@ -46,7 +47,7 @@ def _revision(draft, expected):
 
 @router.put('/drafts/{identifier}')
 def edit_draft(identifier: str, body: EditRequest, request: Request):
-    store = request.app.state.store
+    store = get_user_store(request)
     try:
         course = Course.model_validate(body.course)
     except ValidationError as error:
@@ -67,7 +68,7 @@ def edit_draft(identifier: str, body: EditRequest, request: Request):
 
 @router.post('/drafts/{identifier}/publish')
 def publish_draft(identifier: str, body: PublishRequest, request: Request):
-    store = request.app.state.store
+    store = get_user_store(request)
     with _edit_lock:
         draft = read_record(store, identifier, 'draft.json')
         if body.confirmReviewed is not True:
@@ -90,7 +91,7 @@ def publish_draft(identifier: str, body: PublishRequest, request: Request):
 
 @router.get('/courses/{identifier}')
 def get_course(identifier: str, request: Request):
-    store = request.app.state.store
+    store = get_user_store(request)
     try:
         return store.read(identifier, 'course.json')
     except FileNotFoundError:

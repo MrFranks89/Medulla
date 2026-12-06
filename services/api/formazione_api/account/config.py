@@ -5,7 +5,9 @@ import os
 
 
 def is_auth_required() -> bool:
-    """Verifica se l'autenticazione è obbligatoria (default False)."""
+    """Verifica se l'autenticazione è obbligatoria (default False).
+    Attivabile solo con esplicito opt-in: AUTH_REQUIRED=true|1|yes.
+    """
     val = os.getenv("AUTH_REQUIRED", "false").strip().lower()
     return val in {"true", "1", "yes"}
 
@@ -69,7 +71,13 @@ def is_trust_proxy() -> bool:
 
 
 def valida_config_avvio() -> None:
-    """Fail-fast all'avvio dell'applicazione se AUTH_REQUIRED=true senza configurazione valida."""
+    """Fail-fast all'avvio: verifica configurazione DB (MySQL) e Auth (se AUTH_REQUIRED=true)."""
+    from .db import get_db_engine
+    from .db_mysql import verifica_connessione_mysql
+
+    if get_db_engine() == "mysql":
+        verifica_connessione_mysql()
+
     if not is_auth_required():
         return
 

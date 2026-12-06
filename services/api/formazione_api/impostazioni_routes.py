@@ -10,10 +10,12 @@ chiave. I messaggi d'errore di impostazioni.valida non ripetono mai i valori.
 """
 import json
 import logging
+import os
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from . import impostazioni
+from .generation import selection
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -37,6 +39,22 @@ def solo_locale(request: Request) -> None:
 
 def rifiuto(messaggio: str) -> HTTPException:
     return HTTPException(422, {'code': 'invalid_settings', 'message': messaggio})
+
+
+@router.get('/config/ai')
+def leggi_config_ai() -> dict[str, str | bool | None]:
+    """Stato di sola lettura della configurazione AI lato server. Mai restituire chiavi API."""
+    status = selection.config_status()
+    provider = selection.selected_name()
+    model: str | None = None
+    if provider:
+        raw_model = os.getenv(f'{provider.upper()}_MODEL', '').strip()
+        model = raw_model or None
+    return {
+        'provider': provider,
+        'model': model,
+        'configured': bool(status.get('configured')),
+    }
 
 
 @router.get('/settings', dependencies=[Depends(solo_locale)])

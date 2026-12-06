@@ -22,7 +22,9 @@ export function VoiceRecallReportView({ report, onRetry }: VoiceRecallReportView
           <Text style={styles.reportIcon}>📊</Text>
           <View>
             <Text style={[styles.title, dark && { color: C.text }]}>
-              Esposizione registrata e analizzata
+              {report.isLocalIndicative
+                ? 'Valutazione indicativa sul dispositivo'
+                : 'Esposizione registrata e analizzata'}
             </Text>
             <Text style={[styles.scoreText, dark && { color: C.indigoLight }]}>
               {`Punteggio: ${report.score}/100 (${scoreLabel})`}

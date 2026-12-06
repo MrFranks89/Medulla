@@ -119,6 +119,53 @@ describe('TASK-14: Account & Auth Components', () => {
 
       expect(onUpdateName).toHaveBeenCalledWith('Nuovo Nome Salvo');
     });
+
+    test('mostra opzione elimina account con conferma testuale ELIMINA', async () => {
+      const mockUtente: UtenteVista = {
+        user_id: 'usr-del-789',
+        email: 'del@civis.it',
+        nome_visualizzato: 'Utente Da Eliminare',
+        piano_effettivo: 'base',
+        limite_base: 3,
+        corsi_extra_referral: 0,
+        limite_effettivo: 3,
+        corsi_usati: 1,
+        auth_required: true,
+      };
+
+      const onDeleteAccount = jest.fn<() => Promise<void>>().mockResolvedValue(undefined);
+
+      act(() => {
+        renderer = ReactTestRenderer.create(
+          <ProfileCard utente={mockUtente} onDeleteAccount={onDeleteAccount} />,
+        );
+      });
+
+      const openDeleteBtn = renderer!.root.findByProps({ accessibilityLabel: 'Elimina account' });
+      act(() => {
+        openDeleteBtn.props.onPress();
+      });
+
+      const text = readAllText(renderer!);
+      expect(text).toContain('Eliminazione definitiva account');
+      expect(text).toContain('ELIMINA');
+
+      const confirmBtn = renderer!.root.findByProps({ accessibilityLabel: 'Conferma eliminazione definitiva' });
+      expect(confirmBtn.props.disabled).toBe(true);
+
+      const input = renderer!.root.findByProps({ accessibilityLabel: 'Digita ELIMINA per confermare eliminazione' });
+      act(() => {
+        input.props.onChangeText('ELIMINA');
+      });
+
+      expect(confirmBtn.props.disabled).toBe(false);
+
+      await act(async () => {
+        await confirmBtn.props.onPress();
+      });
+
+      expect(onDeleteAccount).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('CourseLimitBanner', () => {

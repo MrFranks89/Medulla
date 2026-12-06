@@ -15,7 +15,7 @@ from .config import (
 from .db import resolve_db_path
 from .jwks import get_jwks_cache
 from .modelli import UTENTE_LOCALE, Utente
-from .repo_utenti import get_or_create_utente
+from .repo_utenti import get_or_create_utente, is_utente_eliminato
 
 UUID_REGEX = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
@@ -130,6 +130,9 @@ def utente_corrente(
     store = getattr(request.app.state, "store", None)
     base_dir = store.base_root if store else None
     db_path = resolve_db_path(base_dir)
+
+    if is_utente_eliminato(db_path, sub):
+        _solleva_401("ACCOUNT_DELETED", "Questo account è stato eliminato.")
 
     user_meta = payload.get("user_metadata") or {}
     referral_code = user_meta.get("referral_code")

@@ -30,7 +30,8 @@ export function TimeAttackGame({
   const [eliminatedOptions, setEliminatedOptions] = useState<string[]>([]);
   const [timeBonusFlash, setTimeBonusFlash] = useState(false);
 
-  const currentQ = questions[currentIdx % questions.length];
+  const hasQuestions = Array.isArray(questions) && questions.length > 0;
+  const currentQ = hasQuestions ? questions[currentIdx % questions.length] : null;
 
   // Calcolo moltiplicatore: x1 di base, x2 a 3 consecutive, x3 a 5 consecutive
   const multiplier = consecutive >= 5 ? 3 : consecutive >= 3 ? 2 : 1;
@@ -38,7 +39,7 @@ export function TimeAttackGame({
   const flashTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
-    if (isFinished) return;
+    if (isFinished || !hasQuestions) return;
     const timer = setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
@@ -53,11 +54,26 @@ export function TimeAttackGame({
       clearInterval(timer);
       if (flashTimeoutRef.current) clearTimeout(flashTimeoutRef.current);
     };
-  }, [isFinished]);
+  }, [isFinished, hasQuestions]);
+
+  if (!currentQ) {
+    return (
+      <View style={[styles.box, dark && { backgroundColor: C.surfaceDark, borderColor: C.border }]}>
+        <Text style={[styles.questionPrompt, dark && { color: C.text }]}>
+          Nessuna domanda disponibile per questo corso.
+        </Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Chiudi Sfida Rapida" onPress={onClose} style={styles.secondaryBtn}>
+          <Text style={[styles.secondaryBtnText, dark && { color: C.text }]}>Torna alla panoramica</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  const activeQ = currentQ;
 
   function handleAnswer(optId: string) {
     if (isFinished) return;
-    const isCorrect = optId === currentQ.correctOptionId;
+    const isCorrect = optId === activeQ.correctOptionId;
 
     if (isCorrect) {
       setScore((s) => s + 10 * multiplier);
@@ -77,8 +93,8 @@ export function TimeAttackGame({
 
   function applyFiftyFifty() {
     if (poteri.fiftyFifty <= 0 || eliminatedOptions.length > 0 || isFinished) return;
-    const wrongOpts = currentQ.options
-      .filter((o) => o.id !== currentQ.correctOptionId)
+    const wrongOpts = activeQ.options
+      .filter((o) => o.id !== activeQ.correctOptionId)
       .map((o) => o.id);
     const toEliminate = wrongOpts.slice(0, 2);
     setEliminatedOptions(toEliminate);

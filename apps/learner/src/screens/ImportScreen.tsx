@@ -2,7 +2,7 @@ import React, { useState, useReducer, useMemo, useEffect } from 'react';
 import { Text, View, Platform, Pressable } from 'react-native';
 import * as Picker from 'expo-document-picker';
 import { parsePageSelection, selectedPages, mergeIntervals, type PageSelection, type Course, type UtenteVista } from '@formazione/contracts';
-import { uploadDocument, extractDocument, deleteDocument, type DocumentChapter } from '../api/documents';
+import { uploadDocument, extractDocument, deleteDocument } from '../api/documents';
 import { FORMATI_AMMESSI, tipiSelettore } from '../api/formats';
 import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
 import { Button, Card, Notice, colors, useUiStyles } from '../components/ui';
@@ -24,12 +24,13 @@ import { localStyles } from './ImportScreenStyles';
 import type { Draft } from '../api/generation';
 
 export function ImportScreen({
-  onDraft, onStartPractice, onNavigateReferral, onNavigateDuels,
+  onDraft, onStartPractice, onNavigateReferral, onNavigateDuels, onNavigateGiochi,
 }: {
   onDraft: (draft: Draft) => void;
   onStartPractice?: (course: Course) => void;
   onNavigateReferral?: () => void;
   onNavigateDuels?: () => void;
+  onNavigateGiochi?: () => void;
 }) {
   const C = usePalette(), { dark } = useTheme(), s = useUiStyles();
   const [state, dispatch] = useReducer(importReducer, initialImport);
@@ -54,11 +55,14 @@ export function ImportScreen({
   const setFrom = (v: string) => { setSelectedIntervals([]); setRangeHighlighted(false); dispatch({ type: 'from', value: v }); };
   const setTo = (v: string) => { setSelectedIntervals([]); setRangeHighlighted(false); dispatch({ type: 'to', value: v }); };
 
-  function selectChapter(ch: DocumentChapter) {
-    dispatch({ type: 'range', value: true });
-    dispatch({ type: 'from', value: String(ch.fromPage) });
-    dispatch({ type: 'to', value: String(ch.toPage) });
-    setSelectedIntervals([{ fromPage: ch.fromPage, toPage: ch.toPage }]); setRangeHighlighted(true);
+  function handleChaptersChange(intervals: { fromPage: number; toPage: number }[]) {
+    setSelectedIntervals(intervals);
+    setRangeHighlighted(intervals.length > 0);
+    if (intervals.length > 0) {
+      const merged = mergeIntervals(intervals);
+      dispatch({ type: 'from', value: String(merged[0].fromPage) });
+      dispatch({ type: 'to', value: String(merged[merged.length - 1].toPage) });
+    }
   }
 
   function togglePageExclusion(page: number) {
@@ -297,14 +301,7 @@ export function ImportScreen({
                           from={from}
                           to={to}
                           disabled={busy}
-                          onSelect={selectChapter}
-                          onSelectionChange={(intervals) => {
-                            setSelectedIntervals(intervals);
-                            if (intervals.length === 1) {
-                              dispatch({ type: 'from', value: String(intervals[0].fromPage) });
-                              dispatch({ type: 'to', value: String(intervals[0].toPage) });
-                            }
-                          }}
+                          onSelectionChange={handleChaptersChange}
                         />
                       )}
                     </>
@@ -390,6 +387,7 @@ export function ImportScreen({
           onBackToMaterial={() => dispatch({ type: 'step', value: 'material' })}
           onBackToConfig={() => dispatch({ type: 'step', value: 'config' })}
           onNavigateDuels={onNavigateDuels} onNavigateReferral={onNavigateReferral}
+          onNavigateGiochi={onNavigateGiochi}
         />
       )}
     </View>

@@ -79,6 +79,9 @@ def _chiama_provider_con_dimezzamento(chunk, provider, dimezzamenti: int = 0) ->
             if dimezzamenti < 2:
                 logger.info('Errore 413/TPM nel blocco %s: dimezzamento adattivo (livello %d)', chunk.id, dimezzamenti + 1)
                 chunk_a, chunk_b = dimezza_chunk(chunk)
+                if hasattr(provider, 'registra_figlio'):
+                    provider.registra_figlio(chunk_a)
+                    provider.registra_figlio(chunk_b)
                 draft_a, usage_a = _chiama_provider_con_dimezzamento(chunk_a, provider, dimezzamenti + 1)
                 draft_b, usage_b = _chiama_provider_con_dimezzamento(chunk_b, provider, dimezzamenti + 1)
                 unito = ModuleDraft(
@@ -92,7 +95,8 @@ def _chiama_provider_con_dimezzamento(chunk, provider, dimezzamenti: int = 0) ->
 
 
 def _genera_blocco(i: int, chunk, provider, validator, questions_per_check: int | None = None,
-                   passing_score_check: int | None = None, passing_score_gate: int | None = None) -> dict:
+                   passing_score_check: int | None = None, passing_score_gate: int | None = None,
+                   fine_capitolo: bool = True) -> dict:
     """Il blocco in posizione i: chiamata al fornitore (con un secondo tentativo per una bozza non
     valida), regole di qualità, validatore incrociato. Restituisce la voce del blocco, la stessa
     conservata per la ripresa: modulo, domande con i loro id, obiettivi, copertura, scarti, usage."""
@@ -182,8 +186,10 @@ def _genera_blocco(i: int, chunk, provider, validator, questions_per_check: int 
         exam_mode = 'gate'
         p_score = min(len(ids), max(soglia_minima(len(ids)), passing_score_gate))
     else:
-        # Regola automatica: se lo sbarramento non è selezionato, dopo due sezioni le domande diventano automaticamente di sbarramento
-        if i > 2:
+        # Domande di due tipi (richiesta del committente del 3 dicembre 2026): normali (practice)
+        # alla fine di ogni paragrafo, bloccanti (gate) alla fine di ogni capitolo — o gruppo di
+        # paragrafi dello stesso capitolo — e comunque nell'ultimo modulo del corso.
+        if fine_capitolo:
             exam_mode = 'gate'
             p_score = soglia_predefinita(len(ids))
         else:
@@ -196,8 +202,13 @@ def _genera_blocco(i: int, chunk, provider, validator, questions_per_check: int 
                 scarti=scarti_blocco, usage=usage)
 
 
-def generate(extraction: dict, provider=None, *, title='Corso dal documento', max_chars=8000, max_chunks=40, acknowledge_warnings: bool = False, validator=None, ripresa=None, questions_per_check: int | None = None, passing_score_check: int | None = None, passing_score_gate: int | None = None):
+def generate(extraction: dict, provider=None, *, title='Corso dal documento', max_chars=8000, max_chunks=None, acknowledge_warnings: bool = False, validator=None, ripresa=None, questions_per_check: int | None = None, passing_score_check: int | None = None, passing_score_gate: int | None = None):
     """Draft generation. No partial course returned on any failed chunk.
+
+    `max_chars` / `max_chunks`: tetti opzionali. Predefiniti della versione di sviluppo (richiesta
+    del committente del 3 dicembre 2026): nessun tetto al numero di blocchi (`max_chunks=None`) né
+    di token per chiamata (GENERATION_MAX_TOKENS_PER_CALL=0); `max_chars=8000` resta la granularità
+    del blocco (circa un paragrafo) e il dimezzamento adattivo su 413/TPM resta la protezione.
 
     `validator`: validatore AI incrociato facoltativo (generation/validazione.py). Se presente,
     risponde alla cieca — una chiamata per blocco — a ogni domanda che ha superato le regole di
@@ -222,13 +233,26 @@ def generate(extraction: dict, provider=None, *, title='Corso dal documento', ma
         raise GenerationError('invalid_sources', 'Metadati delle fonti non validi') from error
     chunks = plan_chunks(blocks, max_chars, max_chunks)
     provider = provider or create_provider()
+    # Capitolo di ogni blocco: la sezione (extractors.py / docling_adapter.py) dell'ultimo pezzo.
+    # Un blocco è «fine capitolo» se il blocco successivo appartiene a un capitolo diverso o se è
+    # l'ultimo: le sue domande diventano bloccanti (gate), le altre restano normali (practice).
+    sezione_per_fonte = {b['id']: b.get('section') for b in blocks}
+
+    def _capitolo(chunk) -> object:
+        return sezione_per_fonte.get(chunk.pieces[-1].source_id)
+
+    fine_capitolo = [
+        pos == len(chunks) - 1 or _capitolo(chunk) != _capitolo(chunks[pos + 1])
+        for pos, chunk in enumerate(chunks)
+    ]
     modules, questions, objectives, coverage, usage_calls, scarti = [], [], [], [], [], []
     try:
         for i, chunk in enumerate(chunks, 1):
             voce = ripresa.riprendi(i, chunk) if ripresa is not None else None
             if voce is None:
                 voce = _genera_blocco(i, chunk, provider, validator, questions_per_check=questions_per_check,
-                                      passing_score_check=passing_score_check, passing_score_gate=passing_score_gate)
+                                      passing_score_check=passing_score_check, passing_score_gate=passing_score_gate,
+                                      fine_capitolo=fine_capitolo[i - 1])
                 # Subito, prima del blocco successivo: il blocco pagato sopravvive anche a un processo morto.
                 if ripresa is not None:
                     ripresa.conserva(i, chunk, voce)

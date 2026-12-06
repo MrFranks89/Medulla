@@ -1,9 +1,12 @@
 {
   "expo": {
-    "name": "Studio Formazione",
-    "slug": "studio-formazione",
+    "name": "Medulla",
+    "slug": "medulla",
     "version": "0.1.0",
-    "scheme": "studioformazione",
+    "scheme": "medulla",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
     "orientation": "default",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
@@ -53,12 +56,13 @@
       ]
     ],
     "ios": {
+      "bundleIdentifier": "it.medulla.app",
       "supportsTablet": true,
       "buildNumber": "1",
       "userInterfaceStyle": "automatic"
     },
     "android": {
-      "package": "it.formazione.studio",
+      "package": "it.medulla.app",
       "versionCode": 1,
       "userInterfaceStyle": "automatic",
       "softwareKeyboardLayoutMode": "resize",

@@ -23,7 +23,9 @@ class FakeProvider:
         self.calls.append(chunk)
         refs = list(dict.fromkeys(p.source_id for p in chunk.pieces))
         return ModuleDraft(title='Modulo di prova', objectives=['Comprendere la procedura'],
-                           slides=[dict(heading='Procedura', body='Contenuto di prova', highlight='', sourceRefs=refs)],
+                           slides=[dict(heading='Procedura', body='Contenuto di prova', highlight='', sourceRefs=refs),
+                                   dict(heading='Dettagli', body='Contenuto di prova', highlight='', sourceRefs=refs),
+                                   dict(heading='Esempio', body='Contenuto di prova', highlight='', sourceRefs=refs)],
                            questions=domande_di_prova(refs))
 
 

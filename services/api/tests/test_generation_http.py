@@ -13,7 +13,9 @@ class Provider:
     def module(self, chunk):
         source = chunk.pieces[0].source_id
         return dict(title='Lezione', objectives=['Comprendere la procedura'],
-                    slides=[dict(heading='Procedura', body='Leggere il manuale', highlight='Verificare', sourceRefs=[source])],
+                    slides=[dict(heading='Procedura', body='Leggere il manuale', highlight='Verificare', sourceRefs=[source]),
+                            dict(heading='Dettagli', body='Leggere il manuale', highlight='', sourceRefs=[source]),
+                            dict(heading='Esempio', body='Leggere il manuale', highlight='', sourceRefs=[source])],
                     questions=[bozza(kind='single', rationales=['', ''], difficulty='base', prompt='Cosa leggere?', options=['Il manuale', 'Un romanzo'], correctIndex=0,
                                     explanation='La procedura è nel manuale.', sourceRefs=[source])])
 

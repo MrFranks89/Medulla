@@ -25,6 +25,7 @@ from .extractors import native_extract
 from .generation.errors import GenerationError
 from .models import ExtractionRequest, selected_pages
 from .spesa_generazione import SpesaRifiuto, trascrivi_con_tetto
+from .storage import get_user_store
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -47,7 +48,7 @@ def health():
 
 @router.post('/documents', status_code=201)
 async def upload(request: Request, file: UploadFile = File(...)):
-    store = request.app.state.store
+    store = get_user_store(request)
     identifier = store.new_id()
     path = store.path(identifier, 'source')
     filename = PurePosixPath((file.filename or 'documento').replace('\\', '/')).name
@@ -92,9 +93,7 @@ def delete_document(
     request: Request,
     utente: Utente = Depends(utente_corrente),
 ):
-    store = request.app.state.store
-    if is_auth_required() and utente and utente.user_id != 'local':
-        store = store.per_utente(utente.user_id)
+    store = get_user_store(request, utente)
 
     try:
         doc_path = store.path(identifier, 'document.json')
@@ -175,7 +174,7 @@ def delete_document(
 
 @router.get('/documents/{identifier}/pages/{page}/preview')
 def preview(identifier: str, page: int, request: Request):
-    store = request.app.state.store
+    store = get_user_store(request)
     document = read_record(store, identifier, 'document.json')
     if document['kind'] == 'image':
         if page != 1:
@@ -209,7 +208,7 @@ def preview(identifier: str, page: int, request: Request):
 
 @router.post('/documents/{identifier}/extract', status_code=201)
 def extract(identifier: str, body: ExtractionRequest, request: Request):
-    store = request.app.state.store
+    store = get_user_store(request)
     document = read_record(store, identifier, 'document.json')
     if not fonte_ammessa(document):
         raise HTTPException(422, MESSAGGIO_FOGLI)
@@ -282,4 +281,5 @@ def extract(identifier: str, body: ExtractionRequest, request: Request):
 
 @router.get('/extractions/{identifier}')
 def get_extraction(identifier: str, request: Request):
-    return read_record(request.app.state.store, identifier, 'extraction.json')
+    store = get_user_store(request)
+    return read_record(store, identifier, 'extraction.json')

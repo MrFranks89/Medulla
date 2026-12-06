@@ -335,7 +335,7 @@ export function StudyConfigCard({
                   MODALITÀ AVANZATE (PIANI PRO & ULTRA)
                 </Text>
                 <Text style={ui.muted}>
-                  In fase beta tutte le modalità avanzate sono attive per tutti gli utenti.
+                  Stato reale: Ripasso Dinamico e Ripetizione a Voce sono attivi; le modalità di gruppo (Live Arena e Boss Fight) sono in arrivo.
                 </Text>
               </View>
             </View>

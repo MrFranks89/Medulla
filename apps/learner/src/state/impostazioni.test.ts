@@ -95,15 +95,18 @@ it('i fornitori gratuiti sono riconoscibili nell’elenco e nel prezzo', () => {
   expect(testoPrezzo(gemini.models[0])).toBe('gratuito (piano gratuito del fornitore)');
 });
 
-// Rilievo 7 del Committente (25/11): la schermata impostazioni non deve MAI
-// menzionare API, provider o AI di generazione — riguardano il backend.
-it('la schermata impostazioni non menziona mai API, provider o AI di generazione', () => {
+// M-07: la schermata Impostazioni mostra lo stato del fornitore AI solo in lettura (GET /config/ai)
+// e non deve mai consentire scrittura di chiavi API o chiamare PUT /settings dal browser.
+it('la schermata impostazioni resta in sola lettura senza campi o salvataggio di chiavi API', () => {
   const schermata = readFileSync(new URL('../screens/SettingsScreen.tsx', import.meta.url), 'utf8');
   const corpo = schermata
     .split('\n')
     .filter((riga) => !riga.trimStart().startsWith('*') && !riga.trimStart().startsWith('//'))
     .join('\n');
-  expect(corpo).not.toMatch(/\b(Groq|OpenAI|Anthropic|Gemini|provider|providers|apiKey|API key|secureTextEntry|testoChiave|etichettaFornitore|avvisaImpostazioniSalvate)\b/i);
+  expect(corpo).not.toMatch(
+    /\b(apiKey|API key|secureTextEntry|TextInput|salvaImpostazioni|testoChiave|etichettaFornitore|avvisaImpostazioniSalvate)\b/i,
+  );
+  expect(corpo).toContain('leggiConfigAi');
 });
 
 it('il campo chiave vuoto non manda la chiave; rimuovere è un’azione esplicita', () => {
@@ -153,7 +156,9 @@ it('avvisa chi segue le impostazioni e smette dopo l’annullamento', () => {
 
 it('l’app apre le impostazioni all’avvio e le rende raggiungibili', () => {
   const app = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
+  // §4.8: le pillole di navigazione vivono in TestataNav, App compone.
+  const testata = readFileSync(new URL('../components/TestataNav.tsx', import.meta.url), 'utf8');
   expect(app).toMatch(/apriImpostazioniAllAvvio\(/);
-  expect(app).toMatch(/label="Impostazioni"/);
+  expect(testata).toMatch(/label="Impostazioni"/);
   expect(app).toMatch(/<SettingsScreen/);
 });

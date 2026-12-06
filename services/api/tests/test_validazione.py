@@ -270,6 +270,10 @@ class TestRotta:
                           correctIndex=0, explanation='La procedura è nel manuale.', sourceRefs=[fonte])
             return dict(title='Lezione', objectives=['Comprendere la procedura'],
                         slides=[dict(heading='Procedura', body='Leggere il manuale', highlight='Verificare',
+                                     sourceRefs=[fonte]),
+                                dict(heading='Dettagli', body='Leggere il manuale', highlight='',
+                                     sourceRefs=[fonte]),
+                                dict(heading='Esempio', body='Leggere il manuale', highlight='',
                                      sourceRefs=[fonte])],
                         questions=[bozza(**comune, prompt='Cosa leggere?'),
                                    bozza(**comune, prompt='Dove si trova la procedura?')])

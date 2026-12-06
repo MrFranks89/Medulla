@@ -1,0 +1,290 @@
+import React, { useState } from 'react';
+import {
+  StyleSheet,
+  Text,
+  View,
+  ScrollView,
+  KeyboardAvoidingView,
+  Platform,
+} from 'react-native';
+import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
+import { type UtenteVista } from '@formazione/contracts';
+import { type AuthMode } from '../components/account/types';
+import { ACCOUNT_MICROCOPY } from '../components/account/microcopy';
+import {
+  WelcomeView,
+  LoginView,
+  RegisterView,
+  VerifyEmailView,
+  ResetPasswordView,
+} from '../components/account/AuthViews';
+import {
+  signInWithEmail,
+  signUpWithEmail,
+  requestPasswordReset,
+  getMe,
+} from '../api/account';
+
+export function AuthScreen({
+  onAuthSuccess,
+  initialMode = 'welcome',
+  initialReferralCode = '',
+}: {
+  onAuthSuccess: (utente: UtenteVista) => void;
+  initialMode?: AuthMode;
+  initialReferralCode?: string;
+}) {
+  const C = usePalette();
+  const { dark } = useTheme();
+  const primaryColor = C.indigoLight || '#4f46e5';
+
+  const [mode, setMode] = useState<AuthMode>(initialMode);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [nomeVisualizzato, setNomeVisualizzato] = useState('');
+  const [referralCode, setReferralCode] = useState(initialReferralCode);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [resetSuccess, setResetSuccess] = useState(false);
+
+  const resetForm = () => {
+    setError(null);
+    setLoading(false);
+    setResetSuccess(false);
+  };
+
+  const switchMode = (newMode: AuthMode) => {
+    resetForm();
+    setMode(newMode);
+  };
+
+  const handleLogin = async () => {
+    if (!email.trim() || !password) {
+      setError('Inserisci sia email che password.');
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      await signInWithEmail(email.trim(), password);
+      const user = await getMe();
+      onAuthSuccess(user);
+    } catch (e: any) {
+      setError(e.message || 'Errore durante l’accesso.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRegister = async () => {
+    if (!email.trim() || !password) {
+      setError('Inserisci email e password.');
+      return;
+    }
+    if (password.length < 6) {
+      setError('La password deve contenere almeno 6 caratteri.');
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await signUpWithEmail(email.trim(), password, {
+        nome_visualizzato: nomeVisualizzato.trim() || undefined,
+        referral_code: referralCode.trim() || undefined,
+      });
+      if (res.session || res.access_token) {
+        const user = await getMe();
+        onAuthSuccess(user);
+      } else {
+        switchMode('verify_email');
+      }
+    } catch (e: any) {
+      setError(e.message || 'Errore durante la registrazione.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResetPassword = async () => {
+    if (!email.trim()) {
+      setError('Inserisci l’indirizzo email.');
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      await requestPasswordReset(email.trim());
+      setResetSuccess(true);
+    } catch (e: any) {
+      setError(e.message || 'Errore durante l’invio del link.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const getTitle = () => {
+    switch (mode) {
+      case 'login':
+        return ACCOUNT_MICROCOPY['auth.login.title'];
+      case 'register':
+        return ACCOUNT_MICROCOPY['auth.register.title'];
+      case 'verify_email':
+        return ACCOUNT_MICROCOPY['auth.verify.title'];
+      case 'reset_password':
+        return ACCOUNT_MICROCOPY['auth.reset.title'];
+      case 'welcome':
+      default:
+        return ACCOUNT_MICROCOPY['auth.welcome.title'];
+    }
+  };
+
+  return (
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={[styles.container, { backgroundColor: C.bg }]}
+    >
+      <View
+        style={[
+          styles.card,
+          {
+            backgroundColor: dark ? C.surface || '#1e293b' : '#ffffff',
+            borderColor: dark ? C.border || '#334155' : '#e2e8f0',
+          },
+        ]}
+      >
+        <View
+          style={[
+            styles.header,
+            { borderBottomColor: dark ? 'rgba(255,255,255,0.08)' : '#f1f5f9' },
+          ]}
+        >
+          <Text style={[styles.headerTitle, { color: dark ? '#f8fafc' : '#0f172a' }]}>
+            {getTitle()}
+          </Text>
+        </View>
+
+        <ScrollView contentContainerStyle={styles.bodyScroll} keyboardShouldPersistTaps="handled">
+          {error && (
+            <View style={styles.errorBox}>
+              <Text style={styles.errorText}>{error}</Text>
+            </View>
+          )}
+
+          {mode === 'welcome' && (
+            <WelcomeView
+              dark={dark}
+              C={C}
+              primaryColor={primaryColor}
+              onSwitchMode={switchMode}
+            />
+          )}
+
+          {mode === 'login' && (
+            <LoginView
+              dark={dark}
+              C={C}
+              primaryColor={primaryColor}
+              email={email}
+              setEmail={setEmail}
+              password={password}
+              setPassword={setPassword}
+              loading={loading}
+              onLogin={handleLogin}
+              onSwitchMode={switchMode}
+            />
+          )}
+
+          {mode === 'register' && (
+            <RegisterView
+              dark={dark}
+              C={C}
+              primaryColor={primaryColor}
+              email={email}
+              setEmail={setEmail}
+              password={password}
+              setPassword={setPassword}
+              nomeVisualizzato={nomeVisualizzato}
+              setNomeVisualizzato={setNomeVisualizzato}
+              referralCode={referralCode}
+              setReferralCode={setReferralCode}
+              loading={loading}
+              onRegister={handleRegister}
+              onSwitchMode={switchMode}
+            />
+          )}
+
+          {mode === 'verify_email' && (
+            <VerifyEmailView
+              dark={dark}
+              C={C}
+              primaryColor={primaryColor}
+              onSwitchMode={switchMode}
+            />
+          )}
+
+          {mode === 'reset_password' && (
+            <ResetPasswordView
+              dark={dark}
+              C={C}
+              primaryColor={primaryColor}
+              email={email}
+              setEmail={setEmail}
+              loading={loading}
+              resetSuccess={resetSuccess}
+              onResetPassword={handleResetPassword}
+              onSwitchMode={switchMode}
+            />
+          )}
+        </ScrollView>
+      </View>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+    width: '100%',
+  },
+  card: {
+    width: '100%',
+    maxWidth: 440,
+    maxHeight: '92%',
+    borderRadius: 20,
+    borderWidth: 1,
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.12,
+    shadowRadius: 16,
+    elevation: 8,
+  },
+  header: {
+    paddingHorizontal: 24,
+    paddingVertical: 18,
+    borderBottomWidth: 1,
+  },
+  headerTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+  },
+  bodyScroll: {
+    padding: 24,
+  },
+  errorBox: {
+    backgroundColor: '#fee2e2',
+    borderWidth: 1,
+    borderColor: '#fca5a5',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 16,
+  },
+  errorText: {
+    color: '#991b1b',
+    fontSize: 13,
+    fontWeight: '500',
+  },
+});

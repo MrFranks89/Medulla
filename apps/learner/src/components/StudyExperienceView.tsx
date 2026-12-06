@@ -31,6 +31,7 @@ export interface StudyExperienceViewProps {
   onBackToConfig: () => void;
   onNavigateDuels?: () => void;
   onNavigateReferral?: () => void;
+  onNavigateGiochi?: () => void;
 }
 
 export function StudyExperienceView({
@@ -51,6 +52,7 @@ export function StudyExperienceView({
   onBackToConfig,
   onNavigateDuels,
   onNavigateReferral,
+  onNavigateGiochi,
 }: StudyExperienceViewProps) {
   const C = usePalette(), { dark } = useTheme(), ui = useUiStyles();
   const [activeTab, setActiveTab] = useState<StudioTab>('all');
@@ -65,6 +67,7 @@ export function StudyExperienceView({
   if (includeMap) activeLabels.push('Mappa');
   if (includeCourse) activeLabels.push('Corso');
   activeLabels.push('Quiz');
+  if (includeGamify) activeLabels.push('Ripasso Dinamico');
   if (includeVoice) activeLabels.push('Ripetizione a Voce');
 
   const tabs: Array<{ id: StudioTab; label: string; visible: boolean }> = [
@@ -236,9 +239,37 @@ export function StudyExperienceView({
             onExcludedPagesChange={onExcludedPagesChange}
             passingScoreCheck={passingScoreCheck}
             passingScoreGate={passingScoreGate}
+            defaultTitle={documentName}
           />
         )}
       </Card>
+
+      {includeGamify && (
+        <Card>
+          <View style={localStyles.navRow}>
+            <View style={localStyles.summaryWrap}>
+              <Text style={[localStyles.docTitle, dark && { color: C.text }]}>
+                ⚡ Ripasso Dinamico attivo
+              </Text>
+              <Text style={[localStyles.activeTags, dark && { color: C.textMuted }]}>
+                Dopo aver generato il corso, allenati con flashcard e sfide a tempo nella sezione Giochi.
+              </Text>
+            </View>
+            {onNavigateGiochi && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Apri Ripasso Dinamico in Giochi"
+                onPress={onNavigateGiochi}
+                style={({ pressed }) => [localStyles.navBtn, pressed && { opacity: 0.8 }]}
+              >
+                <Text style={[localStyles.navBtnText, dark && { color: '#93c5fd' }]}>
+                  Apri Giochi & Flashcard →
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        </Card>
+      )}
 
       {includeVoice && show('voice') && (
         <VoiceRecallCard

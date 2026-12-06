@@ -52,6 +52,14 @@ def env_auth_on(monkeypatch, tmp_path):
 def test_auth_required_default_false(monkeypatch):
     monkeypatch.delenv("AUTH_REQUIRED", raising=False)
     assert is_auth_required() is False
+    for truthy in ("true", "1", "yes", "TRUE"):
+        monkeypatch.setenv("AUTH_REQUIRED", truthy)
+        assert is_auth_required() is True
+
+
+def test_auth_required_opt_out_locale(monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "false")
+    assert is_auth_required() is False
 
 
 def test_auth_off_nessun_file_db_creato(tmp_path, monkeypatch):

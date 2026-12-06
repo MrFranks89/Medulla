@@ -19,6 +19,7 @@ from .generation.errors import GenerationError
 from .generation_routes import _generation_http_error
 from .measurement.guardia import adesso
 from .routes import read_record
+from .storage import get_user_store
 from .spesa_generazione import (
     SpesaRifiuto,
     _usd,
@@ -100,7 +101,7 @@ class BranchQuizRequest(BaseModel):
 
 @router.post('/extractions/{identifier}/concept-tree/quiz/preview', response_model=BranchQuizEstimate, status_code=200)
 def preview_quiz(identifier: str, request: Request, body: BranchQuizPreviewRequest) -> dict[str, Any]:
-    store = request.app.state.store
+    store = get_user_store(request)
     extraction = read_record(store, identifier, 'extraction.json')
 
     try:
@@ -179,7 +180,7 @@ def preview_quiz(identifier: str, request: Request, body: BranchQuizPreviewReque
 
 @router.post('/extractions/{identifier}/concept-tree/quiz', response_model=BranchQuizResponse, status_code=201)
 def generate_quiz(identifier: str, request: Request, body: BranchQuizRequest, response: Response) -> dict[str, Any]:
-    store = request.app.state.store
+    store = get_user_store(request)
     extraction = read_record(store, identifier, 'extraction.json')
 
     # 1. Controllo idempotenza: se già presente e valida -> restituzione a costo zero
@@ -317,7 +318,7 @@ def list_quizzes(
     request: Request,
     branchId: str | None = Query(default=None),
 ) -> list[dict[str, Any]]:
-    store = request.app.state.store
+    store = get_user_store(request)
     current_tree_hash = ''
     try:
         record_tree = store.read(identifier, 'concept-tree.json')
@@ -339,7 +340,7 @@ def list_quizzes(
 
 @router.delete('/extractions/{identifier}/concept-tree/quiz/{quiz_id}', status_code=200)
 def delete_quiz(identifier: str, quiz_id: str, request: Request) -> dict[str, bool]:
-    store = request.app.state.store
+    store = get_user_store(request)
     read_record(store, identifier, 'extraction.json')
     rimosso = elimina_quiz(store.root, identifier, quiz_id)
     if not rimosso:

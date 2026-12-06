@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
 import { colors } from '../ui';
 import type { VoiceMode, VoiceStatus } from './types';
@@ -10,11 +11,9 @@ export interface VoiceRecorderBoxProps {
   elapsedSeconds: number;
   transcript: string;
   recordedUri: string | null;
-  isPlayingAudio: boolean;
   onToggleRecording: () => void;
   onChangeTranscript: (text: string) => void;
   onAnalyzeText: () => void;
-  onTogglePlayAudio: () => void;
 }
 
 export function VoiceRecorderBox({
@@ -23,13 +22,34 @@ export function VoiceRecorderBox({
   elapsedSeconds,
   transcript,
   recordedUri,
-  isPlayingAudio,
   onToggleRecording,
   onChangeTranscript,
   onAnalyzeText,
-  onTogglePlayAudio,
 }: VoiceRecorderBoxProps) {
   const C = usePalette(), { dark } = useTheme();
+  const player = useAudioPlayer(recordedUri ?? null);
+  const playerStatus = useAudioPlayerStatus(player);
+  const isPlayingAudio = Boolean(playerStatus?.playing);
+
+  useEffect(() => {
+    if (recordedUri && typeof player.replace === 'function') {
+      player.replace({ uri: recordedUri });
+    } else if (!recordedUri && typeof player.pause === 'function') {
+      player.pause();
+    }
+  }, [recordedUri, player]);
+
+  async function handleTogglePlayAudio() {
+    if (!recordedUri) return;
+    if (isPlayingAudio) {
+      player.pause();
+      return;
+    }
+    if (playerStatus?.didJustFinish && typeof player.seekTo === 'function') {
+      await player.seekTo(0);
+    }
+    player.play();
+  }
 
   function formatTime(totalSec: number) {
     const m = Math.floor(totalSec / 60);
@@ -124,7 +144,7 @@ export function VoiceRecorderBox({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={isPlayingAudio ? 'Ferma riascolto' : 'Riascolta registrazione'}
-            onPress={onTogglePlayAudio}
+            onPress={handleTogglePlayAudio}
             style={styles.playBtn}
           >
             <Text style={styles.playBtnText}>{isPlayingAudio ? '⏹️ Stop' : '▶️ Riascolta'}</Text>

@@ -55,7 +55,9 @@ class FornitoreFinto:
                                outputTokens=self.uscita, cachedInputTokens=0)
         refs = list(dict.fromkeys(p.source_id for p in chunk.pieces))
         return ModuleDraft(title='Modulo', objectives=['Obiettivo'],
-                           slides=[dict(heading='Titolo', body='Testo', highlight='', sourceRefs=refs)],
+                           slides=[dict(heading='Titolo', body='Testo', highlight='', sourceRefs=refs),
+                                   dict(heading='Titolo 2', body='Testo', highlight='', sourceRefs=refs),
+                                   dict(heading='Titolo 3', body='Testo', highlight='', sourceRefs=refs)],
                            questions=[bozza(kind='single', rationales=['', ''], difficulty='base', prompt='Domanda?', options=['A', 'B'], correctIndex=0,
                                            explanation='Perché', sourceRefs=refs)])
 
@@ -250,13 +252,18 @@ def test_arresto_a_meta_corsa_se_il_registro_cresce(tmp_path, monkeypatch):
     assert Decimal(str(salvata['addebitatoUSD'])) < limite['limiteSuperioreUSD']
 
 
-def test_token_oltre_il_limite_fermano_il_blocco_successivo(tmp_path, monkeypatch):
+def test_token_oltre_il_limite_registrati_senza_fermare_la_corsa(tmp_path, monkeypatch, caplog):
+    """Versione di sviluppo (3 dicembre 2026): la violazione del limite per tentativo resta nel
+    registro e nel log del server, ma non ferma il blocco successivo né raggiunge l'utente."""
     fornitore = FornitoreFinto(ingresso=10**7)
     con_fornitore(monkeypatch, fornitore)
-    corsa = misura.esegui_selezione(SELEZIONE, estrazione(), 'sha', listino(), 'anthropic', 'modello-prova',
-                                    Decimal(1000), Registro(tmp_path / 'r.json'), tmp_path)
-    assert corsa['esito'] == 'arrestata' and len(fornitore.chiamate) == 1
+    with caplog.at_level('WARNING', logger='formazione_api.guardia'):
+        corsa = misura.esegui_selezione(SELEZIONE, estrazione(), 'sha', listino(), 'anthropic', 'modello-prova',
+                                        Decimal(1000), Registro(tmp_path / 'r.json'), tmp_path)
+    assert corsa['esito'] == 'completata' and len(fornitore.chiamate) > 1
     assert corsa['chiamate'][0]['violazioneLimite'] is True
+    assert 'arresto' not in corsa
+    assert any('maggiorante non valido' in r.getMessage() for r in caplog.records)
 
 
 def test_corsa_fallita_registrata_con_il_suo_costo(tmp_path, monkeypatch):
@@ -296,7 +303,7 @@ def test_prezzi_registrati_hanno_fonte_data_e_sono_leggibili():
     from formazione_api.measurement.prezzi import PREZZI
     prezzi = carica(PREZZI)
     coppie = list(modelli(prezzi))
-    assert {f for f, _ in coppie} == {'openai', 'anthropic', 'gemini', 'groq', 'openrouter'}
+    assert {f for f, _ in coppie} == {'openai', 'anthropic', 'gemini', 'groq', 'openrouter', 'moonshot'}
     for fornitore, modello in coppie:
         tariffa = prezzo(prezzi, fornitore, modello)
         # Prezzo 0 solo per i piani gratuiti dichiarati (test_prezzo_zero.py).

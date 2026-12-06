@@ -4,6 +4,7 @@ import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
 import { type ProfileCardProps } from './types';
 import { ACCOUNT_MICROCOPY } from './microcopy';
 import { ProfileDetails } from './ProfileDetails';
+import { useAuthConfig } from '../../state/AuthConfigContext';
 
 export function ProfileCard({
   utente,
@@ -12,12 +13,16 @@ export function ProfileCard({
   onLogout,
   onNavigateToReferral,
   onNavigateToDuels,
+  onDeleteAccount,
   loading = false,
 }: ProfileCardProps) {
-  const C = usePalette(), { dark } = useTheme();
+  const C = usePalette(),
+    { dark } = useTheme();
+  const { authRequired } = useAuthConfig();
   const primaryColor = C.indigoLight || '#4f46e5';
 
-  const isLocalMode = !utente || !utente.auth_required || utente.user_id === 'local';
+  const isLocalMode =
+    !authRequired || !utente || !utente.auth_required || utente.user_id === 'local';
   const isPro = utente?.piano_effettivo === 'pro';
 
   return (
@@ -25,7 +30,9 @@ export function ProfileCard({
       <View style={styles.headerRow}>
         <View style={styles.titleWithIcon}>
           <Text style={styles.icon}>👤</Text>
-          <Text style={[styles.title, dark && { color: C.text }]}>{ACCOUNT_MICROCOPY['profile.title']}</Text>
+          <Text style={[styles.title, dark && { color: C.text }]}>
+            {ACCOUNT_MICROCOPY['profile.title']}
+          </Text>
         </View>
         <View style={[styles.badge, isPro ? styles.proBadge : styles.baseBadge]}>
           <Text style={[styles.badgeText, isPro ? styles.proBadgeText : styles.baseBadgeText]}>
@@ -36,14 +43,19 @@ export function ProfileCard({
 
       {/* STATO MODALITÀ LOCALE O UTENTE AUTENTICATO */}
       {isLocalMode ? (
-        <View style={[styles.localBox, dark && { backgroundColor: C.surfaceHover, borderColor: C.border }]}>
+        <View
+          style={[
+            styles.localBox,
+            dark && { backgroundColor: C.surfaceHover, borderColor: C.border },
+          ]}
+        >
           <Text style={[styles.localTitle, dark && { color: C.text }]}>
             {ACCOUNT_MICROCOPY['profile.localModeBadge']}
           </Text>
           <Text style={[styles.localDesc, dark && { color: C.textMuted }]}>
             {ACCOUNT_MICROCOPY['profile.localModeDesc']}
           </Text>
-          {onOpenAuth && (
+          {authRequired && onOpenAuth && (
             <TouchableOpacity
               style={[styles.primaryBtn, { backgroundColor: primaryColor }]}
               onPress={onOpenAuth}
@@ -64,6 +76,7 @@ export function ProfileCard({
           onLogout={onLogout}
           onNavigateToReferral={onNavigateToReferral}
           onNavigateToDuels={onNavigateToDuels}
+          onDeleteAccount={onDeleteAccount}
         />
       )}
     </View>

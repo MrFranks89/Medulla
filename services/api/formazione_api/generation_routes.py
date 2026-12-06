@@ -1,4 +1,5 @@
 """HTTP boundary for generation; provider is configured on the server only."""
+import logging
 import uuid
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
@@ -13,6 +14,7 @@ from .generation.concept_provider import extract_concept_tree
 from .pagine_non_lette import messaggio_blocco
 from .ripresa_generazione import cancella as cancella_ripresa
 from .routes import read_record
+from .storage import get_user_store
 from .spesa_generazione import (
     SpesaRifiuto,
     configurazione_spesa,
@@ -24,6 +26,7 @@ from .spesa_generazione import (
 from .spesa_mappa import calcola_impronta_mappa
 
 router = APIRouter()
+account_logger = logging.getLogger("formazione_api.account")
 
 
 class GenerationRequest(BaseModel):
@@ -85,7 +88,7 @@ def configuration(request: Request):
 def generation_estimate(identifier: str, request: Request, excludePages: list[int] = Query(default=[])):
     """Costo massimo garantito prima di generare: stessa decisione applicata da generate_course,
     sulle stesse pagine (esclusione compresa). `unreadPages`: pagine non lette che bloccano ancora."""
-    store = request.app.state.store
+    store = get_user_store(request)
     extraction = read_record(store, identifier, 'extraction.json')
     scope = scope_spesa(getattr(request.state, 'utente', None))
     stima = preventivo_pubblico(_escludi(extraction, excludePages),
@@ -100,7 +103,7 @@ def generation_estimate(identifier: str, request: Request, excludePages: list[in
 
 @router.post('/extractions/{identifier}/generate', status_code=201)
 def generate_course(identifier: str, body: GenerationRequest, request: Request):
-    store = request.app.state.store
+    store = get_user_store(request)
     extraction = read_record(store, identifier, 'extraction.json')
     if not body.title.strip():
         raise HTTPException(422, {'code': 'invalid_title', 'message': 'Inserire un titolo.'})
@@ -141,19 +144,22 @@ def generate_course(identifier: str, body: GenerationRequest, request: Request):
         raise HTTPException(rifiuto.status, detail) from rifiuto
     except GenerationError as error:
         raise _generation_http_error(error) from error
-    result = {'id': draft_id, 'revision': 1, **registra_esclusione(result, body.excludePages)}
+    result = {'id': draft_id, 'status': 'draft', 'revision': 1, **registra_esclusione(result, body.excludePages)}
+    result['status'] = 'draft'
     store.save(draft_id, 'draft.json', result)
-    if 'course' in result:
-        snapshot = {**result, 'id': draft_id, 'status': 'published', 'revision': 1, 'course': result['course']}
-        store.save(draft_id, 'course.json', snapshot)
     try:
         if body.restart:
             consuma_rigenerazione(base_dir, user_id, identifier)
         piano = getattr(utente_obj, 'piano', None)
-        salva_corso_utente(base_dir, user_id, draft_id, piano)
-        salva_corso_utente(base_dir, user_id, identifier, piano)
+        salva_corso_utente(base_dir, user_id, draft_id, piano, tipo='corso')
+        salva_corso_utente(base_dir, user_id, identifier, piano, tipo='estrazione')
     except Exception:
-        pass
+        account_logger.exception(
+            "generate_course: errore registrazione metadati corso (user_id=%s, draft_id=%s, extraction_id=%s)",
+            user_id,
+            draft_id,
+            identifier,
+        )
     # Solo a bozza salvata: se il salvataggio fallisse, i blocchi resterebbero riusabili.
     cancella_ripresa(store.root, identifier)
     return result
@@ -161,7 +167,7 @@ def generate_course(identifier: str, body: GenerationRequest, request: Request):
 
 @router.post('/extractions/{identifier}/concept-tree', status_code=200)
 def concept_tree(identifier: str, request: Request, body: ConceptTreeRequest | None = None):
-    store = request.app.state.store
+    store = get_user_store(request)
     extraction = read_record(store, identifier, 'extraction.json')
     exclude_pages = body.excludePages if body is not None else []
     da_generare = _escludi(extraction, exclude_pages)
@@ -215,7 +221,7 @@ def concept_tree(identifier: str, request: Request, body: ConceptTreeRequest | N
 
 @router.get('/extractions/{identifier}/concept-tree', status_code=200)
 def get_concept_tree(identifier: str, request: Request):
-    store = request.app.state.store
+    store = get_user_store(request)
     record = read_record(store, identifier, 'concept-tree.json')
     tree = record.get('tree', {})
     return {
@@ -228,4 +234,5 @@ def get_concept_tree(identifier: str, request: Request):
 
 @router.get('/drafts/{identifier}')
 def get_draft(identifier: str, request: Request):
-    return read_record(request.app.state.store, identifier, 'draft.json')
+    store = get_user_store(request)
+    return read_record(store, identifier, 'draft.json')

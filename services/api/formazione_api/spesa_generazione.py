@@ -5,13 +5,11 @@ Il preventivo è quello dello strumento di misura, non una copia: stessa pianifi
 misurata (preventivo_corsa), stessi prezzi (measurement.prezzi, formazione_api/config/prezzi.json).
 Anche il registro e l'arresto a metà generazione sono quelli della misura (measurement.guardia):
 limite del blocco prenotato prima della chiamata, costo effettivo registrato dopo, generazioni
-fallite comprese. Cambiano il file del registro, separato da quello delle misure, e la regolazione:
-dopo ogni chiamata completata con i contatori del fornitore la prenotazione del blocco è sostituita
-da un importo regolato (importo_regolato), che resta un maggiorante della spesa reale. Il registro
-dello strumento di misura resta prudente: somma sempre i prenotati.
+fallite comprese. Cambiano il file del registro e la regolazione: dopo ogni chiamata completata con
+i contatori del fornitore la prenotazione del blocco è sostituita da un importo regolato
+(importo_regolato), che resta un maggiorante della spesa reale.
 
-Una sola funzione, `valuta`, decide sia ciò che il pannello mostra sia ciò che la rotta applica:
-il costo mostrato non può essere diverso da quello controllato.
+Una sola funzione, `valuta`, decide sia ciò che il pannello mostra sia ciò che la rotta applica.
 """
 import os
 import threading
@@ -22,6 +20,7 @@ from .generation import GenerationError, generate
 from .generation.causa import oscura
 from .generation.selection import FORNITORI, config_status, create_provider, selected_name
 from .generation.validazione import create_validator
+from .confronto_costi import costi_confronto
 from .measurement import preventivo as pv
 from .measurement.guardia import FornitoreSorvegliato, GuardiaRifiuto, Registro, adesso, verifica_avvio
 from .measurement.prezzi import PREZZI, Prezzo, PrezzoMancante, carica, prezzo
@@ -142,7 +141,7 @@ class FornitoreRegolato(FornitoreSorvegliato):
         chiamata = self.corsa['chiamate'][-1]
         regolato = None
         if chiamata.get('esito') == 'completata' and not chiamata.get('violazioneLimite'):
-            regolato = importo_regolato(chiamata.get('usage'), self.limiti[chunk.id], self.prezzo)
+            regolato = importo_regolato(chiamata.get('usage'), self._limite_per(chunk), self.prezzo)
         if regolato is not None:
             chiamata['regolatoUSD'] = regolato
             self.registro.aggiorna_corsa(self.corsa)
@@ -234,7 +233,7 @@ def valuta(extraction: dict, provider, store, escluse=(), ricomincia: bool = Fal
     try:
         chunks = pv.pianifica(extraction.get('blocks', []))
     except GenerationError as error:
-        raise SpesaRifiuto(error.code, str(error)) from error
+        raise SpesaRifiuto('document_too_large' if error.code == 'budget_exceeded' else error.code, str(error)) from error
     stima = pv.preventivo_corsa(chunks, listino)
     if not stima['limiteCompleto']:
         raise SpesaRifiuto('estimate_unavailable', 'Preventivo non disponibile: quota per chiamata del fornitore '
@@ -330,11 +329,13 @@ def preventivo_pubblico(extraction: dict, provider, store, escluse=(), scope: st
     voce = {'available': True, 'provider': stima['fornitore'], 'model': stima['modello'], 'chunks': stima['blocchi'],
             'savedChunks': stima['blocchiSalvati'], 'totalChunks': stima['blocchiTotali'],
             'maxCalls': stima['chiamateMassime'], 'upperBoundUsd': _usd(stima['limiteSuperioreUSD']),
-            'maxCostUsd': _usd(per_eccesso(stima['limiteSuperioreUSD']))}
+            'maxCostUsd': _usd(per_eccesso(stima['limiteSuperioreUSD'])),
+            'tokens': dict(input=stima['tokenIngressoMassimi'], output=stima['tokenUscitaMassimi'], total=stima['tokenIngressoMassimi'] + stima['tokenUscitaMassimi']),  # contatore token del pannello di sviluppo
+            'modelCosts': costi_confronto(stima['tokenIngressoMassimi'], stima['tokenUscitaMassimi'])}
     try:
         limiti = decidi(stima, store, scope=scope)
     except SpesaRifiuto as rifiuto:
-        refusal = {'code': rifiuto.code, 'message': str(rifiuto)}
+        refusal = {'code': rifiuto.code, 'message': str(rifiuto), **({'reason': 'document_too_large'} if rifiuto.code == 'over_course_limit' else {})}
         if rifiuto.scope:
             refusal['scope'] = rifiuto.scope
         return {**voce, 'allowed': False, 'refusal': refusal}

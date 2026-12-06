@@ -31,6 +31,19 @@ export function SurvivalGame({
   const [eliminatedOptions, setEliminatedOptions] = useState<string[]>([]);
   const [accumulatedXp, setAccumulatedXp] = useState(0);
 
+  if (!questions || questions.length === 0) {
+    return (
+      <View style={[styles.box, dark && { backgroundColor: C.surfaceDark, borderColor: C.border }]}>
+        <Text style={[styles.questionPrompt, dark && { color: C.text }]}>
+          Nessuna domanda disponibile per questo corso.
+        </Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Chiudi Sopravvivenza" onPress={onClose} style={styles.primaryBtn}>
+          <Text style={styles.primaryBtnText}>Torna alla panoramica</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
   const currentQ = questions[currentIdx % questions.length];
 
   function handleAnswer(optId: string) {

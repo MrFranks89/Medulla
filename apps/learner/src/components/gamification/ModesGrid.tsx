@@ -6,11 +6,24 @@ import type { ActiveGamifyMode, GamificationState } from './types';
 export interface ModesGridProps {
   state: GamificationState;
   flashcardCount: number;
+  flashcardMissingMap?: boolean;
+  generatingConceptMap?: boolean;
+  conceptMapError?: string;
+  onGenerateConceptMap?: () => void;
   onSelectMode: (mode: ActiveGamifyMode) => void;
 }
 
-export function ModesGrid({ state, flashcardCount, onSelectMode }: ModesGridProps) {
-  const C = usePalette(), { dark } = useTheme();
+export function ModesGrid({
+  state,
+  flashcardCount,
+  flashcardMissingMap = false,
+  generatingConceptMap = false,
+  conceptMapError,
+  onGenerateConceptMap,
+  onSelectMode,
+}: ModesGridProps) {
+  const C = usePalette(),
+    { dark } = useTheme();
 
   const cardSurface = dark ? { backgroundColor: C.surfaceHover, borderColor: C.border } : null;
   const secBtn = dark ? { backgroundColor: C.surfaceDark, borderColor: C.border } : null;
@@ -32,7 +45,8 @@ export function ModesGrid({ state, flashcardCount, onSelectMode }: ModesGridProp
         </View>
         <Text style={[styles.modeTitle, titleStyle]}>Sopravvivenza</Text>
         <Text style={[styles.modeDesc, descStyle]}>
-          3 cuori a disposizione: rispondi a quante più domande consecutive possibili senza sbagliare.
+          3 cuori a disposizione: rispondi a quante più domande consecutive possibili senza
+          sbagliare.
         </Text>
         <Pressable
           accessibilityRole="button"
@@ -60,7 +74,8 @@ export function ModesGrid({ state, flashcardCount, onSelectMode }: ModesGridProp
         </View>
         <Text style={[styles.modeTitle, titleStyle]}>Sfida a Tempo (60 Secondi)</Text>
         <Text style={[styles.modeDesc, descStyle]}>
-          Rispondi al maggior numero di domande lampo prima che scada il tempo. +2s a risposta esatta!
+          Rispondi al maggior numero di domande lampo prima che scada il tempo. +2s a risposta
+          esatta!
         </Text>
         <Pressable
           accessibilityRole="button"
@@ -100,24 +115,57 @@ export function ModesGrid({ state, flashcardCount, onSelectMode }: ModesGridProp
       <View style={[styles.modeCard, cardSurface]}>
         <View style={styles.modeTop}>
           <Text style={styles.modeIcon}>🗂️</Text>
-          <View style={[styles.blueChip, dark && { backgroundColor: 'rgba(59,130,246,0.2)' }]}>
-            <Text style={[styles.blueChipText, dark && { color: '#93c5fd' }]}>
-              {`${flashcardCount} Carte`}
-            </Text>
-          </View>
+          {!flashcardMissingMap && (
+            <View style={[styles.blueChip, dark && { backgroundColor: 'rgba(59,130,246,0.2)' }]}>
+              <Text style={[styles.blueChipText, dark && { color: '#93c5fd' }]}>
+                {`${flashcardCount} Carte`}
+              </Text>
+            </View>
+          )}
         </View>
         <Text style={[styles.modeTitle, titleStyle]}>Flashcard Intelligenti</Text>
-        <Text style={[styles.modeDesc, descStyle]}>
-          Gira le carte e valuta la tua memoria (Facile, Medio, Difficile) con algoritmo Leitner.
-        </Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Apri Mazzo Flashcard"
-          onPress={() => onSelectMode('flashcard')}
-          style={({ pressed }) => [styles.secondaryAction, secBtn, pressed && { opacity: 0.8 }]}
-        >
-          <Text style={[styles.secondaryActionText, secBtnTxt]}>Apri Mazzo Flashcard</Text>
-        </Pressable>
+        {flashcardMissingMap ? (
+          <>
+            <Text style={[styles.modeDesc, descStyle]}>
+              Le flashcard nascono dalla mappa concettuale del corso. Genera la mappa per averle.
+            </Text>
+            {!!conceptMapError && (
+              <Text style={[styles.modeDesc, { color: '#dc2626' }]}>{conceptMapError}</Text>
+            )}
+            {onGenerateConceptMap && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Genera mappa concettuale"
+                disabled={generatingConceptMap}
+                onPress={onGenerateConceptMap}
+                style={({ pressed }) => [
+                  styles.secondaryAction,
+                  secBtn,
+                  (pressed || generatingConceptMap) && { opacity: 0.7 },
+                ]}
+              >
+                <Text style={[styles.secondaryActionText, secBtnTxt]}>
+                  {generatingConceptMap ? 'Generazione mappa…' : 'Genera mappa concettuale'}
+                </Text>
+              </Pressable>
+            )}
+          </>
+        ) : (
+          <>
+            <Text style={[styles.modeDesc, descStyle]}>
+              Gira le carte e valuta la tua memoria (Facile, Medio, Difficile) con algoritmo
+              Leitner.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Apri Mazzo Flashcard"
+              onPress={() => onSelectMode('flashcard')}
+              style={({ pressed }) => [styles.secondaryAction, secBtn, pressed && { opacity: 0.8 }]}
+            >
+              <Text style={[styles.secondaryActionText, secBtnTxt]}>Apri Mazzo Flashcard</Text>
+            </Pressable>
+          </>
+        )}
       </View>
     </View>
   );

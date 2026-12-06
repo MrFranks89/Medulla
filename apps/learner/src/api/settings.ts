@@ -1,5 +1,6 @@
 import { apiUrl } from './documents';
 import { apiErrorMessage } from './errors';
+import { authedFetch } from './account';
 
 // Forma di GET/PUT /settings (services/api/formazione_api/impostazioni.py, stato()).
 export type ModelloImpostazioni = {
@@ -36,16 +37,33 @@ export type CorpoImpostazioni = {
 async function richiesta(init?: RequestInit): Promise<Impostazioni> {
   let response: Response;
   try {
-    response = await fetch(`${apiUrl}/settings`, init);
+    response = await authedFetch('/settings', init);
   } catch {
-    throw new Error(
-      `Server non raggiungibile (${apiUrl}). Avvia l’API con «Avvia Studio Formazione».`,
-    );
+    throw new Error(`Server non raggiungibile (${apiUrl}). Avvia l’API con «Avvia Medulla».`);
   }
   const result = await response.json().catch(() => null);
   if (!response.ok) throw new Error(apiErrorMessage(result, 'Impostazioni non disponibili.'));
   return result as Impostazioni;
 }
+export type AiConfigStatus = {
+  provider: string | null;
+  model: string | null;
+  configured: boolean;
+};
+
+export async function leggiConfigAi(): Promise<AiConfigStatus> {
+  const response = await authedFetch('/config/ai');
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(apiErrorMessage(data, 'Stato configurazione AI non disponibile.'));
+  }
+  return {
+    provider: typeof data?.provider === 'string' ? data.provider : null,
+    model: typeof data?.model === 'string' ? data.model : null,
+    configured: Boolean(data?.configured),
+  };
+}
+
 export function leggiImpostazioni() {
   return richiesta();
 }

@@ -7,7 +7,7 @@ import {
 } from '@formazione/contracts';
 import { apiUrl } from './documents';
 import { apiErrorMessage } from './errors';
-import { buildAuthHeaders } from './account';
+import { authedFetch } from './account';
 
 export function normalizeReferralCode(raw: string): string {
   const trimmed = raw.trim().toUpperCase();
@@ -23,10 +23,8 @@ export function buildReferralShareUrl(codice: string): string {
 }
 
 export async function getReferralMe(signal?: AbortSignal): Promise<ReferralStato> {
-  const headers = await buildAuthHeaders();
-  const r = await fetch(`${apiUrl}/referral/me`, {
+  const r = await authedFetch('/referral/me', {
     method: 'GET',
-    headers,
     signal,
   });
   const data = await r.json();
@@ -42,11 +40,9 @@ export async function redeemReferralCode(
 ): Promise<RiscattoRisposta> {
   const cleanCode = normalizeReferralCode(rawCode);
   const body = RiscattoRichiestaSchema.parse({ codice: cleanCode });
-  const headers = await buildAuthHeaders();
-  const r = await fetch(`${apiUrl}/referral/redeem`, {
+  const r = await authedFetch('/referral/redeem', {
     method: 'POST',
     headers: {
-      ...headers,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),

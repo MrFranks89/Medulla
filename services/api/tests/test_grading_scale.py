@@ -25,7 +25,9 @@ class SetteDomande:
     def module(self, chunk):
         refs = list(dict.fromkeys(p.source_id for p in chunk.pieces))
         return ModuleDraft(title='Modulo', objectives=['Obiettivo'],
-                           slides=[dict(heading='T', body='Corpo', highlight='', sourceRefs=refs)],
+                           slides=[dict(heading='T', body='Corpo', highlight='', sourceRefs=refs),
+                                   dict(heading='T2', body='Corpo', highlight='', sourceRefs=refs),
+                                   dict(heading='T3', body='Corpo', highlight='', sourceRefs=refs)],
                            questions=[bozza(kind='single', rationales=['', ''], difficulty='base', prompt=f'Domanda {i}?', options=['A', 'B'], correctIndex=0,
                                            explanation='Spiegazione', sourceRefs=refs) for i in range(7)])
 

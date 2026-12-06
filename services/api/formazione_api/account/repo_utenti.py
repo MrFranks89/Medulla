@@ -6,7 +6,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .db import db_transaction, open_db
+from .db import db_transaction, is_db_connection, open_db
 from .modelli import Utente
 
 
@@ -29,8 +29,14 @@ def calcola_email_norm_hash(email: str | None) -> str | None:
     return hashlib.sha256(norm.encode("utf-8")).hexdigest()
 
 
+def _parse_utc_datetime(val: str | datetime) -> datetime:
+    """Converte una stringa ISO/MySQL DATETIME o un datetime in datetime aware UTC."""
+    dt = val if isinstance(val, datetime) else datetime.fromisoformat(val)
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+
 def _riga_a_utente(r: sqlite3.Row) -> Utente:
-    """Converte una riga SQLite nel modello Pydantic Utente."""
+    """Converte una riga DB (SQLite o MySQL) nel modello Pydantic Utente."""
     return Utente(
         user_id=r["user_id"],
         email=r["email"],
@@ -39,9 +45,9 @@ def _riga_a_utente(r: sqlite3.Row) -> Utente:
         limite_corsi=r["limite_corsi"],
         corsi_extra_referral=r["corsi_extra_referral"],
         codice_referral=r["codice_referral"],
-        creato_il=datetime.fromisoformat(r["creato_il"]),
-        aggiornato_il=datetime.fromisoformat(r["aggiornato_il"]),
-        ultimo_accesso_il=datetime.fromisoformat(r["ultimo_accesso_il"]),
+        creato_il=_parse_utc_datetime(r["creato_il"]),
+        aggiornato_il=_parse_utc_datetime(r["aggiornato_il"]),
+        ultimo_accesso_il=_parse_utc_datetime(r["ultimo_accesso_il"]),
     )
 
 
@@ -53,7 +59,7 @@ def get_or_create_utente(
 ) -> Utente:
     """Provisioning lazy idempotente dell'utente in transazione BEGIN IMMEDIATE."""
     close_on_exit = False
-    if isinstance(db_source, sqlite3.Connection):
+    if is_db_connection(db_source):
         conn = db_source
     else:
         conn = open_db(db_source)
@@ -77,7 +83,7 @@ def get_or_create_utente(
                     nuovo_hash = email_hash
                     modificato = True
 
-                ultimo_dt = datetime.fromisoformat(riga["ultimo_accesso_il"])
+                ultimo_dt = _parse_utc_datetime(riga["ultimo_accesso_il"])
                 aggiorna_accesso = (adesso_dt - ultimo_dt).total_seconds() >= 600
 
                 if modificato or aggiorna_accesso:
@@ -138,7 +144,7 @@ def aggiorna_nome_visualizzato(
 ) -> Utente:
     """Aggiorna il nome visualizzato dell'utente (1-40 caratteri)."""
     close_on_exit = False
-    if isinstance(db_source, sqlite3.Connection):
+    if is_db_connection(db_source):
         conn = db_source
     else:
         conn = open_db(db_source)
@@ -166,7 +172,7 @@ def ottieni_utente(
 ) -> Utente | None:
     """Recupera un utente dal database tramite user_id."""
     close_on_exit = False
-    if isinstance(db_source, sqlite3.Connection):
+    if is_db_connection(db_source):
         conn = db_source
     else:
         conn = open_db(db_source)
@@ -186,7 +192,7 @@ def conta_corsi_utente(
 ) -> int:
     """Conta i corsi attivi e riservati per l'utente specificato."""
     close_on_exit = False
-    if isinstance(db_source, sqlite3.Connection):
+    if is_db_connection(db_source):
         conn = db_source
     else:
         conn = open_db(db_source)
@@ -201,3 +207,66 @@ def conta_corsi_utente(
     finally:
         if close_on_exit:
             conn.close()
+
+
+def is_utente_eliminato(
+    db_source: Path | str | sqlite3.Connection,
+    user_id: str,
+) -> bool:
+    """Verifica se l'utente è stato eliminato."""
+    close_on_exit = False
+    if is_db_connection(db_source):
+        conn = db_source
+    else:
+        conn = open_db(db_source)
+        close_on_exit = True
+
+    try:
+        r = conn.execute("SELECT 1 FROM utenti_eliminati WHERE user_id = ?", (user_id,)).fetchone()
+        return r is not None
+    finally:
+        if close_on_exit:
+            conn.close()
+
+
+def elimina_utente_completo(
+    db_source: Path | str | sqlite3.Connection,
+    user_id: str,
+) -> None:
+    """Elimina tutti i dati dell'utente dal database e registra l'id tra gli eliminati."""
+    close_on_exit = False
+    if is_db_connection(db_source):
+        conn = db_source
+    else:
+        conn = open_db(db_source)
+        close_on_exit = True
+
+    try:
+        with db_transaction(conn):
+            conn.execute("DELETE FROM utenti WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM corsi_utente WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM accessi_recenti WHERE user_id = ?", (user_id,))
+            conn.execute(
+                "DELETE FROM referral_accrediti WHERE invitato_user_id = ? OR invitante_user_id = ?",
+                (user_id, user_id),
+            )
+            conn.execute(
+                "DELETE FROM referral_log WHERE invitato_user_id = ? OR invitante_user_id = ?",
+                (user_id, user_id),
+            )
+            conn.execute("DELETE FROM duelli_giocate WHERE user_id = ?", (user_id,))
+            conn.execute(
+                "DELETE FROM duelli WHERE creatore_id = ? OR avversario_id = ?",
+                (user_id, user_id),
+            )
+            conn.execute("DELETE FROM rigenerazioni_corsi WHERE user_id = ?", (user_id,))
+
+            adesso = datetime.now(timezone.utc).isoformat()
+            conn.execute(
+                "INSERT OR REPLACE INTO utenti_eliminati (user_id, eliminato_il) VALUES (?, ?)",
+                (user_id, adesso),
+            )
+    finally:
+        if close_on_exit:
+            conn.close()
+

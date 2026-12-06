@@ -6,6 +6,7 @@ import { ThemeProvider, useTheme, LIGHT } from '@formazione/civis-ui/src/ThemePr
 import { C as DARK } from '@formazione/civis-ui/src/tema';
 import { StudyConfigCard } from './StudyConfigCard';
 import { GamificationCard } from './GamificationCard';
+import { DEFAULT_FLASHCARDS, DEFAULT_QUESTIONS } from './gamification/defaults';
 import { VoiceRecallCard } from './VoiceRecallCard';
 import { ConceptNodeDetailCard } from './ConceptNodeDetailCard';
 import { Button, Card } from './ui';
@@ -63,7 +64,14 @@ describe('Moduli percorso di studio', () => {
   test('GamificationCard mostra XP, streak e attiva sfida e flashcard', () => {
     let renderer!: ReactTestRenderer.ReactTestRenderer;
     act(() => {
-      renderer = ReactTestRenderer.create(<GamificationCard initialXp={980} streakDays={5} />);
+      renderer = ReactTestRenderer.create(
+        <GamificationCard
+          initialXp={980}
+          streakDays={5}
+          questions={DEFAULT_QUESTIONS}
+          flashcards={DEFAULT_FLASHCARDS}
+        />,
+      );
     });
 
     let text = readAllText(renderer);
@@ -88,7 +96,7 @@ describe('Moduli percorso di studio', () => {
     expect(readAllText(renderer)).toContain('Flashcard Spaziata');
   });
 
-  test('VoiceRecallCard gestisce registrazione microfono e mostra report AI', () => {
+  test('VoiceRecallCard gestisce registrazione microfono e mostra errore onesto senza mappa/concetto', async () => {
     let renderer!: ReactTestRenderer.ReactTestRenderer;
     act(() => {
       renderer = ReactTestRenderer.create(
@@ -100,20 +108,19 @@ describe('Moduli percorso di studio', () => {
 
     const startMic = renderer.root
       .findAllByProps({ accessibilityLabel: 'Avvia registrazione vocale' })[0];
-    act(() => {
-      startMic.props.onPress();
+    await act(async () => {
+      await startMic.props.onPress();
     });
     expect(readAllText(renderer)).toContain('Ascolto in corso');
 
     const stopMic = renderer.root
       .findAllByProps({ accessibilityLabel: 'Ferma registrazione vocale' })[0];
-    act(() => {
-      stopMic.props.onPress();
+    await act(async () => {
+      await stopMic.props.onPress();
     });
     const finalText = readAllText(renderer);
-    expect(finalText).toContain('Esposizione registrata e analizzata');
-    expect(finalText).toContain('Punteggio:');
-    expect(finalText).toContain('Consiglio del Tutor');
+    expect(finalText).toContain('Valutazione non disponibile');
+    expect(finalText).not.toContain('Punteggio:');
   });
 
   test('Card e moduli di studio applicano la palette scura e chiara con ThemeProvider', async () => {

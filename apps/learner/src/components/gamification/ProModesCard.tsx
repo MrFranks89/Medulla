@@ -1,6 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View, TouchableOpacity } from 'react-native';
 import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
+import { useAuthConfig } from '../../state/AuthConfigContext';
 
 export interface ProModesCardProps {
   onNavigateDuels?: () => void;
@@ -8,7 +9,9 @@ export interface ProModesCardProps {
 }
 
 export function ProModesCard({ onNavigateDuels, onNavigateReferral }: ProModesCardProps = {}) {
-  const C = usePalette(), { dark } = useTheme();
+  const C = usePalette(),
+    { dark } = useTheme();
+  const { authRequired } = useAuthConfig();
 
   return (
     <View style={[styles.card, dark && { backgroundColor: C.surfaceDark, borderColor: C.border }]}>
@@ -26,16 +29,20 @@ export function ProModesCard({ onNavigateDuels, onNavigateReferral }: ProModesCa
       </Text>
 
       <Text style={[styles.desc, dark && { color: C.textMuted }]}>
-        La cooperazione e la competizione didattica arrivano nella versione Pro con infrastruttura multi-utente:
+        La cooperazione e la competizione didattica arrivano nella versione Pro con infrastruttura
+        multi-utente:
       </Text>
 
       <View style={styles.featuresList}>
         <View style={styles.featureItem}>
           <Text style={styles.featureBullet}>👑</Text>
           <View style={styles.featureTexts}>
-            <Text style={[styles.featureTitle, dark && { color: C.text }]}>Live Arena</Text>
+            <Text style={[styles.featureTitle, dark && { color: C.text }]}>
+              Live Arena · In arrivo
+            </Text>
             <Text style={[styles.featureDesc, dark && { color: C.textMuted }]}>
-              Sfide in tempo reale fino a 20 partecipanti con classifica live.
+              Sfide in tempo reale fino a 20 partecipanti con classifica live (non ancora
+              disponibile).
             </Text>
           </View>
         </View>
@@ -43,53 +50,62 @@ export function ProModesCard({ onNavigateDuels, onNavigateReferral }: ProModesCa
         <View style={styles.featureItem}>
           <Text style={styles.featureBullet}>🐉</Text>
           <View style={styles.featureTexts}>
-            <Text style={[styles.featureTitle, dark && { color: C.text }]}>Boss Fight Cooperativo</Text>
+            <Text style={[styles.featureTitle, dark && { color: C.text }]}>
+              Boss Fight Cooperativo · In arrivo
+            </Text>
             <Text style={[styles.featureDesc, dark && { color: C.textMuted }]}>
-              Tutti contro l'esame: sconfiggete il boss rispondendo insieme.
+              Tutti contro l'esame: sconfiggete il boss rispondendo insieme (non ancora
+              disponibile).
             </Text>
           </View>
         </View>
 
-        <TouchableOpacity
-          style={styles.featureItem}
-          onPress={onNavigateDuels}
-          disabled={!onNavigateDuels}
-          accessibilityRole="button"
-          accessibilityLabel="Vai ai Duelli Asincroni Pro"
-        >
-          <Text style={styles.featureBullet}>🥊</Text>
-          <View style={styles.featureTexts}>
-            <Text style={[styles.featureTitle, dark && { color: C.text }]}>
-              Duello Asincrono {onNavigateDuels ? '→' : ''}
-            </Text>
-            <Text style={[styles.featureDesc, dark && { color: C.textMuted }]}>
-              Lancia una sfida a un collega con scadenza 24 ore.
-            </Text>
-          </View>
-        </TouchableOpacity>
+        {authRequired && (
+          <>
+            <TouchableOpacity
+              style={styles.featureItem}
+              onPress={onNavigateDuels}
+              disabled={!onNavigateDuels}
+              accessibilityRole="button"
+              accessibilityLabel="Vai ai Duelli Asincroni Pro"
+            >
+              <Text style={styles.featureBullet}>🥊</Text>
+              <View style={styles.featureTexts}>
+                <Text style={[styles.featureTitle, dark && { color: C.text }]}>
+                  Duello Asincrono · Attivo {onNavigateDuels ? '→' : ''}
+                </Text>
+                <Text style={[styles.featureDesc, dark && { color: C.textMuted }]}>
+                  Lancia una sfida a un collega con scadenza 24 ore.
+                </Text>
+              </View>
+            </TouchableOpacity>
 
-        <TouchableOpacity
-          style={styles.featureItem}
-          onPress={onNavigateReferral}
-          disabled={!onNavigateReferral}
-          accessibilityRole="button"
-          accessibilityLabel="Vai al programma Invita un Amico"
-        >
-          <Text style={styles.featureBullet}>🎁</Text>
-          <View style={styles.featureTexts}>
-            <Text style={[styles.featureTitle, dark && { color: C.text }]}>
-              Invita un Amico {onNavigateReferral ? '→' : ''}
-            </Text>
-            <Text style={[styles.featureDesc, dark && { color: C.textMuted }]}>
-              Invita un collega: al suo accesso ottieni +1 documento/corso caricabile.
-            </Text>
-          </View>
-        </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.featureItem}
+              onPress={onNavigateReferral}
+              disabled={!onNavigateReferral}
+              accessibilityRole="button"
+              accessibilityLabel="Vai al programma Invita un Amico"
+            >
+              <Text style={styles.featureBullet}>🎁</Text>
+              <View style={styles.featureTexts}>
+                <Text style={[styles.featureTitle, dark && { color: C.text }]}>
+                  Invita un Amico · Attivo {onNavigateReferral ? '→' : ''}
+                </Text>
+                <Text style={[styles.featureDesc, dark && { color: C.textMuted }]}>
+                  Invita un collega: al suo accesso ottieni +1 documento/corso caricabile.
+                </Text>
+              </View>
+            </TouchableOpacity>
+          </>
+        )}
       </View>
 
       <View style={[styles.disabledNotice, dark && { backgroundColor: C.surfaceHover }]}>
         <Text style={[styles.disabledNoticeText, dark && { color: C.textMuted }]}>
-          ✨ In questa versione beta le modalità Pro sono attive per tutti gli utenti.
+          {authRequired
+            ? 'Stato modalità: Duello Asincrono e Invita un Amico sono attivi; Live Arena e Boss Fight Cooperativo sono in arrivo.'
+            : 'Stato modalità: Live Arena e Boss Fight Cooperativo sono in arrivo.'}
         </Text>
       </View>
     </View>

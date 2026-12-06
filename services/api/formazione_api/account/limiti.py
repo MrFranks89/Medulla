@@ -114,8 +114,8 @@ def slot_corso(
             adesso = datetime.now(timezone.utc).isoformat()
             conn.execute(
                 """
-                INSERT INTO corsi_utente (extraction_id, user_id, stato, creato_il, aggiornato_il)
-                VALUES (?, ?, 'riservato', ?, ?)
+                INSERT INTO corsi_utente (extraction_id, user_id, stato, tipo, creato_il, aggiornato_il)
+                VALUES (?, ?, 'riservato', 'estrazione', ?, ?)
                 """,
                 (extraction_id, utente.user_id, adesso, adesso),
             )

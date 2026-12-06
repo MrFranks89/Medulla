@@ -9,6 +9,8 @@ import {
 } from 'react-native';
 import { type UtenteVista } from '@formazione/contracts';
 import { ACCOUNT_MICROCOPY } from './microcopy';
+import { AccountDeletionSection } from './AccountDeletionSection';
+import { useAuthConfig } from '../../state/AuthConfigContext';
 
 interface ProfileDetailsProps {
   utente: UtenteVista;
@@ -19,6 +21,7 @@ interface ProfileDetailsProps {
   onLogout?: () => void;
   onNavigateToReferral?: () => void;
   onNavigateToDuels?: () => void;
+  onDeleteAccount?: () => Promise<void>;
 }
 
 export function ProfileDetails({
@@ -30,7 +33,9 @@ export function ProfileDetails({
   onLogout,
   onNavigateToReferral,
   onNavigateToDuels,
+  onDeleteAccount,
 }: ProfileDetailsProps) {
+  const { authRequired } = useAuthConfig();
   const [editingName, setEditingName] = useState(false);
   const [nameInput, setNameInput] = useState(utente.nome_visualizzato || '');
   const [savingName, setSavingName] = useState(false);
@@ -74,7 +79,10 @@ export function ProfileDetails({
         {editingName ? (
           <View style={styles.inlineEdit}>
             <TextInput
-              style={[styles.editInput, dark && { backgroundColor: C.surfaceHover, color: C.text, borderColor: C.border }]}
+              style={[
+                styles.editInput,
+                dark && { backgroundColor: C.surfaceHover, color: C.text, borderColor: C.border },
+              ]}
               value={nameInput}
               onChangeText={setNameInput}
               maxLength={40}
@@ -86,7 +94,11 @@ export function ProfileDetails({
               disabled={savingName}
               accessibilityRole="button"
             >
-              {savingName ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.smallBtnText}>Salva</Text>}
+              {savingName ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Text style={styles.smallBtnText}>Salva</Text>
+              )}
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.cancelBtn}
@@ -138,7 +150,9 @@ export function ProfileDetails({
             {ACCOUNT_MICROCOPY['profile.coursesUsed'](usati, limite)}
           </Text>
           {limite !== null && (
-            <Text style={[styles.progressPercent, dark && { color: C.textMuted }]}>{percentuale}%</Text>
+            <Text style={[styles.progressPercent, dark && { color: C.textMuted }]}>
+              {percentuale}%
+            </Text>
           )}
         </View>
         {limite !== null && (
@@ -165,7 +179,10 @@ export function ProfileDetails({
       <View style={styles.shortcutsRow}>
         {onNavigateToReferral && (
           <TouchableOpacity
-            style={[styles.shortcutBtn, dark && { backgroundColor: C.surfaceHover, borderColor: C.border }]}
+            style={[
+              styles.shortcutBtn,
+              dark && { backgroundColor: C.surfaceHover, borderColor: C.border },
+            ]}
             onPress={onNavigateToReferral}
             accessibilityRole="button"
             accessibilityLabel="Apri sezione referral"
@@ -176,7 +193,10 @@ export function ProfileDetails({
         )}
         {onNavigateToDuels && (
           <TouchableOpacity
-            style={[styles.shortcutBtn, dark && { backgroundColor: C.surfaceHover, borderColor: C.border }]}
+            style={[
+              styles.shortcutBtn,
+              dark && { backgroundColor: C.surfaceHover, borderColor: C.border },
+            ]}
             onPress={onNavigateToDuels}
             accessibilityRole="button"
             accessibilityLabel="Apri sezione duelli"
@@ -202,6 +222,16 @@ export function ProfileDetails({
             {ACCOUNT_MICROCOPY['profile.logoutWarning']}
           </Text>
         </View>
+      )}
+
+      {/* ELIMINAZIONE ACCOUNT */}
+      {authRequired && (
+        <AccountDeletionSection
+          utente={utente}
+          dark={dark}
+          C={C}
+          onDeleteAccount={onDeleteAccount}
+        />
       )}
     </View>
   );

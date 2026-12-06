@@ -33,11 +33,7 @@ const RIGHE_MASSIME = 400;
  * più fa fallire il test, così la lista si accorcia invece di restare.
  */
 const ECCEZIONI_MEDIA: Record<string, number> = {};
-const ECCEZIONI_RIGHE: Record<string, number> = {
-  // Lettore del corso e vista d'esame: tutti i tipi di domanda in un file.
-  // Da dividere come l'editor (stato in state/, un componente per parte).
-  'apps/learner/src/components/ProposedIndexPanel.tsx': 699,
-};
+const ECCEZIONI_RIGHE: Record<string, number> = {};
 
 const ESTENSIONI = /\.(tsx?|jsx?|py)$/;
 const CARTELLE_SALTATE = new Set(['node_modules', 'dist', '__pycache__', '.expo', 'web-build']);

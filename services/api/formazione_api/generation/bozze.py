@@ -129,7 +129,9 @@ def errore_forma(question: QuestionDraft) -> str | None:
 class ModuleDraft(Model):
     title: str = Field(min_length=1)
     objectives: list[str] = Field(min_length=1)
-    slides: list[SlideDraft] = Field(min_length=1)
+    # Minimo 3 slide per paragrafo (richiesta del committente del 3 dicembre 2026): il minimo è
+    # nello schema, così la grammatica del fornitore lo impone alla prima risposta.
+    slides: list[SlideDraft] = Field(min_length=3)
     questions: list[QuestionDraft] = Field(min_length=1)
 
     @field_validator('title')

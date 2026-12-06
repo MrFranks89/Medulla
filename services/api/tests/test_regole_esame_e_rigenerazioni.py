@@ -1,6 +1,8 @@
 """Test per il Blocco E (Ordine 15, E.1 ed E.2).
 
-E.1: Regole d'esame (controllo, sbarramento, e regola automatica sbarramento dopo 2 sezioni).
+E.1: Regole d'esame. Dal 3 dicembre 2026 (richiesta del committente): domande normali (practice)
+alla fine di ogni paragrafo e domande bloccanti (gate) alla fine di ogni capitolo — o gruppo di
+paragrafi dello stesso capitolo — e comunque nell'ultimo modulo.
 E.2: Salvataggio corsi in accounts.sqlite3 e contatore rigenerazioni (default 3 con blocco a esaurimento).
 """
 import pytest
@@ -15,8 +17,8 @@ from test_generation import FakeProvider, extraction
 from bozze_di_prova import bozza
 
 
-def test_e1_regola_automatica_sbarramento_dopo_due_sezioni():
-    """Se lo sbarramento non è impostato, i primi 2 moduli sono practice, dal 3° in poi diventano gate."""
+def test_e1_bloccante_solo_alla_fine_dell_unico_capitolo():
+    """Senza sezioni tutto il documento è un capitolo: moduli intermedi practice, ultimo gate."""
     blocks = [
         {'id': f'b{i}', 'page': i, 'label': f'P.{i}', 'text': f'Testo blocco {i}. Paragrafo {i}.'}
         for i in range(1, 5)
@@ -25,11 +27,27 @@ def test_e1_regola_automatica_sbarramento_dopo_due_sezioni():
     res = generate(ext, FakeProvider(), max_chars=35)
     mods = res['course']['modules']
     assert len(mods) >= 3
-    # Modulo 1 e 2: practice
-    assert mods[0]['exam']['mode'] == 'practice'
-    assert mods[1]['exam']['mode'] == 'practice'
-    # Modulo 3 in poi: gate (regola automatica dopo 2 sezioni)
-    assert mods[2]['exam']['mode'] == 'gate'
+    # Tutti i moduli intermedi: practice (domande normali di fine paragrafo)
+    for mod in mods[:-1]:
+        assert mod['exam']['mode'] == 'practice'
+    # L'ultimo modulo (fine del capitolo): gate (domande bloccanti)
+    assert mods[-1]['exam']['mode'] == 'gate'
+
+
+def test_e1_bloccante_alla_fine_di_ogni_capitolo():
+    """Con le sezioni dell'estrattore: gate alla fine di ogni capitolo, practice dentro il capitolo."""
+    # Testi lunghi esattamente max_chars: un blocco riempie un chunk intero, un modulo per blocco.
+    blocks = [
+        {'id': 'b1', 'page': 1, 'label': 'P.1', 'text': 'X' * 40, 'section': 'Capitolo 1'},
+        {'id': 'b2', 'page': 2, 'label': 'P.2', 'text': 'X' * 40, 'section': 'Capitolo 1'},
+        {'id': 'b3', 'page': 3, 'label': 'P.3', 'text': 'X' * 40, 'section': 'Capitolo 2'},
+        {'id': 'b4', 'page': 4, 'label': 'P.4', 'text': 'X' * 40, 'section': 'Capitolo 2'},
+    ]
+    ext = {'id': 'ext-cap', 'documentId': 'doc-cap', 'status': 'ready', 'warnings': [], 'blocks': blocks}
+    res = generate(ext, FakeProvider(), max_chars=40)
+    mods = res['course']['modules']
+    assert len(mods) == 4
+    assert [m['exam']['mode'] for m in mods] == ['practice', 'gate', 'practice', 'gate']
 
 
 def test_e1_sbarramento_esplicito():

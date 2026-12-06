@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
 import { type UtenteVista, type ReferralStato, type DuelloVista } from '@formazione/contracts';
-import { getMe, patchMe, signOut } from '../api/account';
+import { deleteAccount, getMe, patchMe, signOut } from '../api/account';
 import { getReferralMe } from '../api/referral';
 import { getDuels } from '../api/duels';
 import { ProfileCard, AuthModal } from '../components/account';
@@ -23,6 +23,7 @@ import {
   DuelResultModal,
 } from '../components/duels';
 import { type ProfileTab } from '../state/navigation';
+import { useAuthConfig } from '../state/AuthConfigContext';
 
 export interface ProfileNetworkScreenProps {
   initialTab?: ProfileTab;
@@ -35,9 +36,10 @@ export function ProfileNetworkScreen({
 }: ProfileNetworkScreenProps) {
   const C = usePalette(),
     { dark } = useTheme();
+  const { authRequired } = useAuthConfig();
   const primaryColor = C.indigoLight || '#4f46e5';
 
-  const [activeTab, setActiveTab] = useState<ProfileTab>(initialTab);
+  const [activeTab, setActiveTab] = useState<ProfileTab>(authRequired ? initialTab : 'profile');
   const [utente, setUtente] = useState<UtenteVista | null>(null);
   const [referralStato, setReferralStato] = useState<ReferralStato | null>(null);
   const [duelli, setDuelli] = useState<DuelloVista[]>([]);
@@ -53,10 +55,12 @@ export function ProfileNetworkScreen({
 
   // Sincronizza con initialTab se cambia dall'esterno (deep link)
   useEffect(() => {
-    if (initialTab) {
+    if (!authRequired) {
+      setActiveTab('profile');
+    } else if (initialTab) {
       setActiveTab(initialTab);
     }
-  }, [initialTab]);
+  }, [initialTab, authRequired]);
 
   const ricaricaDati = useCallback(async () => {
     setLoading(true);
@@ -113,47 +117,51 @@ export function ProfileNetworkScreen({
           </Text>
         </TouchableOpacity>
 
-        <TouchableOpacity
-          accessibilityRole="tab"
-          accessibilityLabel="Scheda Invita Amici"
-          accessibilityState={{ selected: activeTab === 'referral' }}
-          style={[
-            styles.tabItem,
-            activeTab === 'referral' && { backgroundColor: primaryColor },
-            dark && activeTab !== 'referral' && { backgroundColor: C.surfaceHover },
-          ]}
-          onPress={() => handleTabChange('referral')}
-        >
-          <Text
-            style={[
-              styles.tabText,
-              activeTab === 'referral' ? styles.tabTextActive : dark && { color: C.textMuted },
-            ]}
-          >
-            🎁 Invita Amici
-          </Text>
-        </TouchableOpacity>
+        {authRequired && (
+          <>
+            <TouchableOpacity
+              accessibilityRole="tab"
+              accessibilityLabel="Scheda Invita Amici"
+              accessibilityState={{ selected: activeTab === 'referral' }}
+              style={[
+                styles.tabItem,
+                activeTab === 'referral' && { backgroundColor: primaryColor },
+                dark && activeTab !== 'referral' && { backgroundColor: C.surfaceHover },
+              ]}
+              onPress={() => handleTabChange('referral')}
+            >
+              <Text
+                style={[
+                  styles.tabText,
+                  activeTab === 'referral' ? styles.tabTextActive : dark && { color: C.textMuted },
+                ]}
+              >
+                🎁 Invita Amici
+              </Text>
+            </TouchableOpacity>
 
-        <TouchableOpacity
-          accessibilityRole="tab"
-          accessibilityLabel="Scheda Duelli Pro"
-          accessibilityState={{ selected: activeTab === 'duels' }}
-          style={[
-            styles.tabItem,
-            activeTab === 'duels' && { backgroundColor: primaryColor },
-            dark && activeTab !== 'duels' && { backgroundColor: C.surfaceHover },
-          ]}
-          onPress={() => handleTabChange('duels')}
-        >
-          <Text
-            style={[
-              styles.tabText,
-              activeTab === 'duels' ? styles.tabTextActive : dark && { color: C.textMuted },
-            ]}
-          >
-            ⚔️ Duelli Pro
-          </Text>
-        </TouchableOpacity>
+            <TouchableOpacity
+              accessibilityRole="tab"
+              accessibilityLabel="Scheda Duelli Pro"
+              accessibilityState={{ selected: activeTab === 'duels' }}
+              style={[
+                styles.tabItem,
+                activeTab === 'duels' && { backgroundColor: primaryColor },
+                dark && activeTab !== 'duels' && { backgroundColor: C.surfaceHover },
+              ]}
+              onPress={() => handleTabChange('duels')}
+            >
+              <Text
+                style={[
+                  styles.tabText,
+                  activeTab === 'duels' ? styles.tabTextActive : dark && { color: C.textMuted },
+                ]}
+              >
+                ⚔️ Duelli Pro
+              </Text>
+            </TouchableOpacity>
+          </>
+        )}
       </View>
 
       {loading && (
@@ -176,6 +184,10 @@ export function ProfileNetworkScreen({
               await signOut();
               await ricaricaDati();
             }}
+            onDeleteAccount={async () => {
+              await deleteAccount();
+              await ricaricaDati();
+            }}
           />
         )}
 
@@ -183,7 +195,9 @@ export function ProfileNetworkScreen({
           <ReferralCard
             stato={
               referralStato || {
-                codice: utente?.user_id ? `REF-${utente.user_id.substring(0, 8).toUpperCase()}` : 'REF-LOCAL',
+                codice: utente?.user_id
+                  ? `REF-${utente.user_id.substring(0, 8).toUpperCase()}`
+                  : 'REF-LOCAL',
                 registrazioni_accreditate: utente?.corsi_extra_referral || 0,
                 registrazioni_non_accreditate: 0,
                 corsi_extra_guadagnati: utente?.corsi_extra_referral || 0,
