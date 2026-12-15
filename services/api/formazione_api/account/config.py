@@ -70,6 +70,21 @@ def is_trust_proxy() -> bool:
     return val in {"true", "1", "yes"}
 
 
+def get_admin_emails() -> frozenset[str]:
+    """Email degli account amministratore (env ADMIN_EMAILS, separate da virgola).
+
+    Gli admin non hanno limiti di corsi né di rigenerazioni («modalità root»).
+    Le credenziali restano solo in Supabase: qui passa solo l'email, mai password.
+    """
+    raw = os.getenv("ADMIN_EMAILS", "").strip()
+    return frozenset(e.strip().lower() for e in raw.split(",") if e.strip())
+
+
+def is_admin_email(email: str | None) -> bool:
+    """True se l'email appartiene a un amministratore."""
+    return bool(email) and email.strip().lower() in get_admin_emails()
+
+
 def valida_config_avvio() -> None:
     """Fail-fast all'avvio: verifica configurazione DB (MySQL/Postgres) e Auth (se AUTH_REQUIRED=true)."""
     from .db import get_db_engine

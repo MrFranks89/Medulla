@@ -12,6 +12,7 @@ from .config import (
     get_default_piano,
     get_limite_corsi_default,
     get_tetto_corsi_extra,
+    is_admin_email,
     is_auth_required,
 )
 from .db import db_transaction, open_db, resolve_db_path
@@ -53,6 +54,17 @@ def valuta_limite(
 ) -> EsitoLimite:
     """Funzione pura che calcola se l'import di un nuovo corso è consentito."""
     piano = utente.piano or piano_effettivo or get_default_piano()
+    if is_admin_email(utente.email):
+        # Amministratori («modalità root»): nessun limite di corsi.
+        return EsitoLimite(
+            consentito=True,
+            limite_base=None,
+            corsi_extra_referral=utente.corsi_extra_referral,
+            limite_effettivo=None,
+            corsi_usati=corsi_usati,
+            piano="admin",
+            referral_disponibile=False,
+        )
     if utente.limite_corsi is not None:
         limite_base = utente.limite_corsi
     elif piano == "pro":

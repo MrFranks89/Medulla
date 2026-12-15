@@ -76,6 +76,9 @@
     "web": {
       "bundler": "metro",
       "output": "single"
+    },
+    "experiments": {
+      "baseUrl": "/provasito/formazione/medulla/app"
     }
   }
 }

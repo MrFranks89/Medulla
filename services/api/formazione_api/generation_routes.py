@@ -120,12 +120,15 @@ def generate_course(identifier: str, body: GenerationRequest, request: Request):
     base_dir = getattr(store, 'base_root', None)
     user_id = getattr(utente_obj, 'user_id', None) or 'local'
     if body.restart:
-        ammesso, usate, max_rig = puo_rigenerare(base_dir, user_id, identifier)
-        if not ammesso:
-            raise HTTPException(403, {
-                'code': 'regeneration_limit_reached',
-                'message': f'Hai esaurito le {max_rig} rigenerazioni disponibili per questo corso.'
-            })
+        from .account.config import is_admin_email
+
+        if not is_admin_email(getattr(utente_obj, 'email', None)):
+            ammesso, usate, max_rig = puo_rigenerare(base_dir, user_id, identifier)
+            if not ammesso:
+                raise HTTPException(403, {
+                    'code': 'regeneration_limit_reached',
+                    'message': f'Hai esaurito le {max_rig} rigenerazioni disponibili per questo corso.'
+                })
     try:
         # Preventivo, limiti del server e registro prima di qualunque chiamata (spesa_generazione.py).
         # Blocchi salvati da una generazione interrotta: riusati se l'impronta coincide (stesse pagine

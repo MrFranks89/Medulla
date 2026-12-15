@@ -34,6 +34,7 @@ export function AuthModal({
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordConfirm, setPasswordConfirm] = useState('');
   const [nomeVisualizzato, setNomeVisualizzato] = useState('');
   const [referralCode, setReferralCode] = useState(initialReferralCode);
   const [loading, setLoading] = useState(false);
@@ -77,6 +78,10 @@ export function AuthModal({
     }
     if (password.length < 6) {
       setError('La password deve contenere almeno 6 caratteri.');
+      return;
+    }
+    if (password !== passwordConfirm) {
+      setError('Le due password non coincidono: controllale e riprova.');
       return;
     }
     setLoading(true);
@@ -184,6 +189,8 @@ export function AuthModal({
                 setEmail={setEmail}
                 password={password}
                 setPassword={setPassword}
+                passwordConfirm={passwordConfirm}
+                setPasswordConfirm={setPasswordConfirm}
                 referralCode={referralCode}
                 setReferralCode={setReferralCode}
                 loading={loading}
