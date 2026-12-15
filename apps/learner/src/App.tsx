@@ -66,7 +66,7 @@ export function Shell() {
     let vivo = true;
     leggiImpostazioni()
       .then((stato) => {
-        if (vivo && apriImpostazioniAllAvvio(stato)) {
+        if (vivo && stato && apriImpostazioniAllAvvio(stato)) {
           setPrimoAvvio(true);
           dispatch({ type: 'screen', screen: 'settings' });
         }

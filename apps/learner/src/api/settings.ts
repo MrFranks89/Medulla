@@ -64,8 +64,16 @@ export async function leggiConfigAi(): Promise<AiConfigStatus> {
   };
 }
 
-export function leggiImpostazioni() {
-  return richiesta();
+export async function leggiImpostazioni(): Promise<Impostazioni | null> {
+  // Fuori dal computer dell'operatore (produzione) /settings risponde 403
+  // local_only: è la condizione normale, non un errore da mostrare. Ritorna
+  // null e l'app prosegue senza aprire le Impostazioni all'avvio.
+  try {
+    return await richiesta();
+  } catch (e) {
+    if (e instanceof Error && e.message.includes('solo da questo computer')) return null;
+    throw e;
+  }
 }
 export function salvaImpostazioni(corpo: CorpoImpostazioni) {
   return richiesta({
