@@ -284,6 +284,12 @@ export async function signUpWithEmail(
   refresh_token?: string;
 }> {
   const { url, anonKey } = requireSupabaseConfig();
+  // Il link di conferma email deve riportare l'utente sulla stessa pagina da cui
+  // si è registrato (versione di prova o finale), non sulla Site URL di progetto.
+  const emailRedirectTo =
+    typeof window !== 'undefined' && window.location
+      ? `${window.location.origin}${window.location.pathname}`
+      : undefined;
   const r = await fetch(`${url}/auth/v1/signup`, {
     method: 'POST',
     headers: {
@@ -297,6 +303,7 @@ export async function signUpWithEmail(
         nome_visualizzato: options?.nome_visualizzato || undefined,
         referral_code: options?.referral_code || undefined,
       },
+      options: emailRedirectTo ? { email_redirect_to: emailRedirectTo } : undefined,
     }),
   });
   const data = await r.json();
@@ -336,21 +343,8 @@ export async function signInWithEmail(
   return data;
 }
 
-export async function requestPasswordReset(email: string): Promise<void> {
-  const { url, anonKey } = requireSupabaseConfig();
-  const r = await fetch(`${url}/auth/v1/recover`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      apikey: anonKey,
-    },
-    body: JSON.stringify({ email }),
-  });
-  const data = await r.json();
-  if (!r.ok) {
-    throw new Error(apiErrorMessage(data, 'Impossibile inviare il link di ripristino.'));
-  }
-}
+// Recupero password: accountRecovery.ts (re-export, regola 400 righe).
+export { requestPasswordReset } from './accountRecovery';
 
 export async function deleteAccount(): Promise<void> {
   const r = await authedFetch('/account/me', { method: 'DELETE' });
