@@ -32,6 +32,9 @@ def test_db_engine_default_sqlite_e_validazione(monkeypatch):
     assert get_db_engine() == "mysql"
 
     monkeypatch.setenv("DB_ENGINE", "postgres")
+    assert get_db_engine() == "postgres"
+
+    monkeypatch.setenv("DB_ENGINE", "oracle")
     with pytest.raises(RuntimeError, match="DB_BACKEND non valido"):
         get_db_engine()
 

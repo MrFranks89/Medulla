@@ -11,3 +11,4 @@ anthropic==1.15.0
 mutagen==1.47.0
 PyJWT[crypto]==2.15.1
 PyMySQL==1.2.4
+psycopg[binary]==3.3.10

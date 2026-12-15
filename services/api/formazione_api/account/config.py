@@ -71,12 +71,16 @@ def is_trust_proxy() -> bool:
 
 
 def valida_config_avvio() -> None:
-    """Fail-fast all'avvio: verifica configurazione DB (MySQL) e Auth (se AUTH_REQUIRED=true)."""
+    """Fail-fast all'avvio: verifica configurazione DB (MySQL/Postgres) e Auth (se AUTH_REQUIRED=true)."""
     from .db import get_db_engine
     from .db_mysql import verifica_connessione_mysql
+    from .db_postgres import verifica_connessione_postgres
 
-    if get_db_engine() == "mysql":
+    backend = get_db_engine()
+    if backend == "mysql":
         verifica_connessione_mysql()
+    elif backend == "postgres":
+        verifica_connessione_postgres()
 
     if not is_auth_required():
         return

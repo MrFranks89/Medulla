@@ -9,29 +9,39 @@ from pathlib import Path
 from typing import Any, Generator
 
 from .db_mysql import MySQLConnectionAdapter, applica_migrazioni_mysql, open_mysql_db
+from .db_postgres import (
+    PostgresConnectionAdapter,
+    applica_migrazioni_postgres,
+    open_postgres_db,
+)
 
+_op_errors: list[type[BaseException]] = [sqlite3.OperationalError]
 try:
     import pymysql
-    DB_OPERATIONAL_ERRORS: tuple[type[BaseException], ...] = (
-        sqlite3.OperationalError,
-        pymysql.err.OperationalError,
-        pymysql.err.ProgrammingError,
-    )
+    _op_errors.extend([pymysql.err.OperationalError, pymysql.err.ProgrammingError])
 except ImportError:
-    DB_OPERATIONAL_ERRORS = (sqlite3.OperationalError,)
+    pass
+try:
+    import psycopg
+    _op_errors.extend([psycopg.OperationalError, psycopg.ProgrammingError])
+except ImportError:
+    pass
+DB_OPERATIONAL_ERRORS: tuple[type[BaseException], ...] = tuple(_op_errors)
 
 
 def get_db_backend() -> str:
-    """Restituisce il backend DB configurato ('sqlite' o 'mysql').
+    """Restituisce il backend DB configurato ('sqlite', 'mysql' o 'postgres').
 
-    Legge DB_BACKEND (Ordine 20), con ripiego su DB_ENGINE (M-05). Predefinito: 'sqlite'.
+    Legge DB_BACKEND (Ordine 20/22), con ripiego su DB_ENGINE (M-05). Predefinito: 'sqlite'.
     """
     raw = os.getenv("DB_BACKEND")
     if raw is None or not raw.strip():
         raw = os.getenv("DB_ENGINE", "sqlite")
     val = raw.strip().lower() or "sqlite"
-    if val not in {"sqlite", "mysql"}:
-        raise RuntimeError(f"DB_BACKEND non valido: {val!r}. Valori ammessi: 'sqlite', 'mysql'.")
+    if val not in {"sqlite", "mysql", "postgres"}:
+        raise RuntimeError(
+            f"DB_BACKEND non valido: {val!r}. Valori ammessi: 'sqlite', 'mysql', 'postgres'."
+        )
     return val
 
 
@@ -41,8 +51,8 @@ def get_db_engine() -> str:
 
 
 def is_db_connection(obj: Any) -> bool:
-    """True se obj è una connessione DB attiva (SQLite o MySQL adapter)."""
-    return isinstance(obj, (sqlite3.Connection, MySQLConnectionAdapter))
+    """True se obj è una connessione DB attiva (SQLite, MySQL o PostgreSQL adapter)."""
+    return isinstance(obj, (sqlite3.Connection, MySQLConnectionAdapter, PostgresConnectionAdapter))
 
 MIGRAZIONE_001 = """
 CREATE TABLE IF NOT EXISTS utenti (
@@ -178,10 +188,15 @@ def resolve_db_path(target: Path | str | None = None) -> Path:
     return p
 
 
-def open_db(db_path: Path | str | None = None) -> sqlite3.Connection | MySQLConnectionAdapter:
-    """Apre una connessione DB secondo DB_ENGINE ('sqlite' con WAL o 'mysql' via PyMySQL)."""
-    if get_db_engine() == "mysql":
+def open_db(
+    db_path: Path | str | None = None,
+) -> sqlite3.Connection | MySQLConnectionAdapter | PostgresConnectionAdapter:
+    """Apre una connessione DB secondo DB_BACKEND ('sqlite', 'mysql' o 'postgres')."""
+    backend = get_db_engine()
+    if backend == "mysql":
         return open_mysql_db()
+    if backend == "postgres":
+        return open_postgres_db()
     path = Path(db_path) if db_path is not None else resolve_db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), timeout=30.0, isolation_level=None)
@@ -195,10 +210,10 @@ def open_db(db_path: Path | str | None = None) -> sqlite3.Connection | MySQLConn
 
 @contextmanager
 def db_transaction(
-    conn: sqlite3.Connection | MySQLConnectionAdapter,
-) -> Generator[sqlite3.Connection | MySQLConnectionAdapter, None, None]:
-    """Context manager transazionale compatibile sia con SQLite (BEGIN IMMEDIATE) sia con MySQL."""
-    if isinstance(conn, MySQLConnectionAdapter):
+    conn: sqlite3.Connection | MySQLConnectionAdapter | PostgresConnectionAdapter,
+) -> Generator[sqlite3.Connection | MySQLConnectionAdapter | PostgresConnectionAdapter, None, None]:
+    """Context manager transazionale compatibile con SQLite, MySQL e PostgreSQL."""
+    if isinstance(conn, (MySQLConnectionAdapter, PostgresConnectionAdapter)):
         is_outer = not conn.in_transaction
         if is_outer:
             conn.begin_transaction()
@@ -264,10 +279,15 @@ def _classifica_tipo_corsi_esistenti(conn: sqlite3.Connection) -> None:
             )
 
 
-def applica_migrazioni(conn: sqlite3.Connection | MySQLConnectionAdapter) -> None:
-    """Applica in sequenza le migrazioni numerate mancanti (SQLite o MySQL)."""
+def applica_migrazioni(
+    conn: sqlite3.Connection | MySQLConnectionAdapter | PostgresConnectionAdapter,
+) -> None:
+    """Applica in sequenza le migrazioni numerate mancanti (SQLite, MySQL o PostgreSQL)."""
     if isinstance(conn, MySQLConnectionAdapter):
         applica_migrazioni_mysql(conn)
+        return
+    if isinstance(conn, PostgresConnectionAdapter):
+        applica_migrazioni_postgres(conn)
         return
 
     conn.execute(

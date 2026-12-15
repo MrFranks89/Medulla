@@ -14,15 +14,29 @@ python3.12 -m venv .venv
 npm ci
 ```
 
-## 2. Migrazione DDL MySQL e configurazione `.env`
+## 2. Migrazione DDL Database e configurazione `.env`
 
-Applicare lo schema iniziale MySQL (tabelle InnoDB `utf8mb4` con prefisso `medulla_`):
+### 2A. Prova pubblica: Render + Supabase PostgreSQL (Ordine 22)
+
+Poiché il MySQL Aruba su hosting condiviso non accetta connessioni esterne, la prova pubblica su Render utilizza il **PostgreSQL incluso nel progetto Supabase** (`DB_BACKEND=postgres`, `sslmode=require`).
+
+Applicare lo schema iniziale PostgreSQL (11 tabelle `medulla_*`, idempotente; viene comunque eseguito anche all'avvio tramite registro `medulla_schema_version`):
+
+```bash
+psql "$DATABASE_URL" -f services/api/migrations/postgres/001_init.sql
+```
+
+Nelle variabili d'ambiente di Render impostare `DB_BACKEND=postgres` e `DATABASE_URL` (connection string dal pooler Supabase porta `6543` o connessione diretta porta `5432`), oltre a `AUTH_REQUIRED=true`, `SUPABASE_URL`, `SUPABASE_JWT_SECRET`, `CORS_ORIGINS`, `REFERRAL_SALT` e `GROQ_API_KEY`.
+
+### 2B. Destinazione finale: VPS Aruba + MySQL (Ordine 20, invariato)
+
+Quando il backend migrerà su VPS Aruba con MySQL locale, impostare `DB_BACKEND=mysql` e applicare lo schema iniziale MySQL (tabelle InnoDB `utf8mb4` con prefisso `medulla_`):
 
 ```bash
 mysql -h "$MYSQL_HOST" -P "${MYSQL_PORT:-3306}" -u "$MYSQL_USER" -p "$MYSQL_DB" < services/api/migrations/mysql/001_init.sql
 ```
 
-Copiare `deploy/env.example` in `services/api/.env`, compilare `MYSQL_PASSWORD`, `SUPABASE_URL`, `SUPABASE_JWT_SECRET`, `REFERRAL_SALT` e `GROQ_API_KEY`, e limitare i permessi al solo utente del servizio:
+Copiare `deploy/env.example` in `services/api/.env`, compilare le credenziali DB (`DATABASE_URL` per Postgres oppure `MYSQL_PASSWORD` per MySQL), `SUPABASE_URL`, `SUPABASE_JWT_SECRET`, `REFERRAL_SALT` e `GROQ_API_KEY`, e limitare i permessi al solo utente del servizio:
 
 ```bash
 cp deploy/env.example services/api/.env
