@@ -103,6 +103,7 @@ describe('ImportScreen flusso capitoli multipli su PDF grande (Ordine 17 Blocco 
         ],
       },
       'native',
+      expect.anything(), // segnale di interruzione (AbortSignal)
     );
   });
 });

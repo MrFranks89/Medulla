@@ -11,7 +11,7 @@
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "icon": "./assets/icon.png",
-    "backgroundColor": "#F3F7F8",
+    "backgroundColor": "#FDFBF6",
     "plugins": [
       [
         "expo-splash-screen",
@@ -19,10 +19,10 @@
           "image": "./assets/splash-mark.png",
           "imageWidth": 160,
           "resizeMode": "contain",
-          "backgroundColor": "#F3F7F8",
+          "backgroundColor": "#FDFBF6",
           "dark": {
             "image": "./assets/splash-mark-dark.png",
-            "backgroundColor": "#132C3E"
+            "backgroundColor": "#012B11"
           }
         }
       ],
@@ -70,7 +70,7 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon-foreground.png",
         "monochromeImage": "./assets/adaptive-icon-monochrome.png",
-        "backgroundColor": "#087E83"
+        "backgroundColor": "#01401A"
       }
     },
     "web": {

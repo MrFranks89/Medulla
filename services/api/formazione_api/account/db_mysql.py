@@ -28,6 +28,7 @@ TABLE_MAP: dict[str, str] = {
     "accessi_recenti": "medulla_accessi_recenti",
     "duelli": "medulla_duelli",
     "duelli_giocate": "medulla_duelli_giocate",
+    "ocr_archivio": "medulla_ocr_archivio",
 }
 
 _TABLE_PATTERN = re.compile(
@@ -166,11 +167,27 @@ MYSQL_MIGRAZIONE_004: list[str] = [
     """,
 ]
 
+MYSQL_MIGRAZIONE_005: list[str] = [
+    """
+    CREATE TABLE IF NOT EXISTS medulla_ocr_archivio (
+        id VARCHAR(64) PRIMARY KEY,
+        user_id VARCHAR(64) NOT NULL,
+        document_id VARCHAR(64) NOT NULL,
+        extraction_id VARCHAR(64) NOT NULL,
+        nome_file VARCHAR(255) NOT NULL,
+        percorso VARCHAR(512) NOT NULL,
+        selezione VARCHAR(255) NOT NULL DEFAULT '',
+        creato_il VARCHAR(40) NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+]
+
 MYSQL_MIGRAZIONI: list[tuple[int, str, list[str]]] = [
     (1, "001_iniziale_tabelle_account_referral_duelli", MYSQL_MIGRAZIONE_001),
     (2, "002_rigenerazioni_corsi", MYSQL_MIGRAZIONE_002),
     (3, "003_utenti_eliminati", MYSQL_MIGRAZIONE_003),
     (4, "004_corsi_utente_tipo", MYSQL_MIGRAZIONE_004),
+    (5, "005_ocr_archivio", MYSQL_MIGRAZIONE_005),
 ]
 
 

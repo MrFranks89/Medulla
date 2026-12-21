@@ -1,8 +1,8 @@
-import React, { useState, useReducer, useMemo, useEffect } from 'react';
+import React, { useState, useReducer, useMemo, useEffect, useRef } from 'react';
 import { Text, View, Platform, Pressable } from 'react-native';
 import * as Picker from 'expo-document-picker';
 import { parsePageSelection, selectedPages, mergeIntervals, type PageSelection, type Course, type UtenteVista } from '@formazione/contracts';
-import { uploadDocument, extractDocument, deleteDocument } from '../api/documents';
+import { uploadDocument, deleteDocument } from '../api/documents';
 import { FORMATI_AMMESSI, tipiSelettore } from '../api/formats';
 import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
 import { Button, Card, Notice, colors, useUiStyles } from '../components/ui';
@@ -20,6 +20,8 @@ import { AudioPicker } from '../components/AudioPicker';
 import { CourseLimitBanner } from '../components/account';
 import { getMe } from '../api/account';
 import { useScrollPannello } from '../components/Guscio';
+import { useOperazioneInterrompibile } from '../components/operazioni/OperazioneInterrompibile';
+import { estrazioneInterrompibile } from '../state/estrazioneInterrompibile';
 import { localStyles } from './ImportScreenStyles';
 import type { Draft } from '../api/generation';
 
@@ -40,6 +42,9 @@ export function ImportScreen({
   const [activePageIndex, setActivePageIndex] = useState(0), [lastValidPages, setLastValidPages] = useState<number[]>([]);
   const [excludedPages, setExcludedPages] = useState<number[]>([]), [rangeHighlighted, setRangeHighlighted] = useState(false);
   const [selectedIntervals, setSelectedIntervals] = useState<{ fromPage: number; toPage: number }[]>([]);
+  // Interruzione dell'estrazione e conflitto tra operazioni lunghe (21 dicembre 2026).
+  const { esegui, elementoConflitto } = useOperazioneInterrompibile();
+  const interrompiRef = useRef<(() => void) | null>(null);
 
   const scrollContext = useScrollPannello();
 
@@ -147,19 +152,14 @@ export function ImportScreen({
     }
   }
 
-  async function extract() {
+  function extract() {
     if (!document) return;
-    setBusy(true);
-    setError('');
-    try {
-      const sel = range && document.kind === 'pdf' ? selectionInfo.sel : { mode: 'all' as const };
-      dispatch({ type: 'result', value: await extractDocument(document.id, sel, engine) });
-      setExcludedPages([]);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Estrazione non riuscita.');
-    } finally {
-      setBusy(false);
-    }
+    estrazioneInterrompibile({
+      esegui, document, engine, setBusy, setError,
+      sel: range && document.kind === 'pdf' ? selectionInfo.sel : { mode: 'all' as const },
+      onRisultato: (value) => { dispatch({ type: 'result', value }); setExcludedPages([]); },
+      onInterrompi: (fn) => { interrompiRef.current = fn; },
+    });
   }
 
   function togglePreview() {
@@ -367,6 +367,7 @@ export function ImportScreen({
                   engine={engine}
                   pageCount={document?.pageCount ?? 1}
                   selectedPagesCount={selectionInfo.count || (document?.pageCount ?? 1)}
+                  onInterrompi={() => interrompiRef.current?.()}
                 />
               )}
             </Card>
@@ -375,6 +376,7 @@ export function ImportScreen({
       )}
 
       {!!error && <Notice text={error} error />}
+      {elementoConflitto}
 
       {step === 'study' && result && (
         <StudyExperienceView

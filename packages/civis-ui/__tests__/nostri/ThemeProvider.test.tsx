@@ -51,10 +51,10 @@ test('switches mode immediately and persists the selection', async () => {
   act(() => view.unmount());
 });
 
-test('defaults new users to dark while restoring every saved preference', async () => {
+test('defaults new users to light while restoring every saved preference', async () => {
   let view!: Renderer.ReactTestRenderer;
   await act(async () => { view = Renderer.create(<ThemeProvider><Probe /></ThemeProvider>); await flush(); });
-  expect(view.root.findByProps({ testID: 'mode' }).props.children).toBe('dark');
+  expect(view.root.findByProps({ testID: 'mode' }).props.children).toBe('light');
   act(() => view.unmount());
 
   for (const preference of ['light', 'dark', 'system'] as const) {

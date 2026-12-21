@@ -2,7 +2,7 @@ import { CourseSchema, type ConceptTree, type Course } from '@formazione/contrac
 import { corsoDaLeggere } from '../state/lettura';
 import { apiUrl } from './documents';
 import { authedFetch } from './account';
-import { ErroreGenerazione, apiErrorMessage, blocchiSalvati } from './errors';
+import { ErroreGenerazione, apiErrorCode, apiErrorMessage, blocchiSalvati } from './errors';
 import { corpoGenerazione, percorsoPreventivo } from '../state/generazione';
 export type GenerationConfig = {
   configured: boolean;
@@ -77,11 +77,13 @@ export async function generateDraft(
   questionsPerCheck = 2,
   passingScoreCheck?: number,
   passingScoreGate?: number | null,
+  signal?: AbortSignal,
 ): Promise<Draft> {
   const response = await authedFetch(`/extractions/${id}/generate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(corpoGenerazione(title, acknowledgeWarnings, escluse, ricomincia, questionsPerCheck, passingScoreCheck, passingScoreGate)),
+    signal,
   });
   const result = await response.json();
   // Blocco fallito: il server dice quanti blocchi ha salvato per la ripresa (savedChunks, totalChunks).
@@ -89,6 +91,7 @@ export async function generateDraft(
     throw new ErroreGenerazione(
       apiErrorMessage(result, 'Generazione non riuscita.'),
       blocchiSalvati(result),
+      apiErrorCode(result),
     );
   // Generazione: la bozza appena scritta dalla pipeline deve rispettare anche le regole di qualità.
   return { ...result, course: CourseSchema.parse(result.course) };
@@ -136,9 +139,27 @@ type RawConceptTree = {
   }[];
 };
 
+/** Pulsante «Interrompi»: ferma davvero il ciclo a blocchi sul server (generation/cancellazione.py). */
+export async function cancelGeneration(id: string): Promise<void> {
+  try {
+    await authedFetch(`/extractions/${id}/generation/cancel`, { method: 'POST' });
+  } catch {
+    // Meglio sforzo: l'abort locale libera comunque l'app.
+  }
+}
+
+export async function cancelConceptTree(id: string): Promise<void> {
+  try {
+    await authedFetch(`/extractions/${id}/concept-tree/cancel`, { method: 'POST' });
+  } catch {
+    // Meglio sforzo, come sopra.
+  }
+}
+
 export async function fetchConceptTree(
   extractionId: string,
   excludePages: number[] = [],
+  signal?: AbortSignal,
 ): Promise<ConceptTree> {
   let response: Response;
   try {
@@ -146,8 +167,10 @@ export async function fetchConceptTree(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ excludePages }),
+      signal,
     });
-  } catch {
+  } catch (e) {
+    if (signal?.aborted) throw e;
     throw new Error(
       `Server non raggiungibile (${apiUrl}). Avvia l’API o configura EXPO_PUBLIC_API_URL.`,
     );

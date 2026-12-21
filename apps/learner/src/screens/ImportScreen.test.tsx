@@ -383,7 +383,7 @@ describe('ImportScreen anteprima persistente e navigazione', () => {
     expect(mapBtn).toBeDefined();
     await act(async () => { await mapBtn?.props.onPress(); });
 
-    expect(mockFetchConceptTree).toHaveBeenCalledWith('ext-map-1', []);
+    expect(mockFetchConceptTree).toHaveBeenCalledWith('ext-map-1', [], expect.anything());
     let allTexts = renderer.root.findAllByType(Text).map((t) => t.props.children).flat().join(' ');
     expect(allTexts).toContain('Sicurezza Sul Lavoro');
     expect(allTexts).toContain('Prevenzione');

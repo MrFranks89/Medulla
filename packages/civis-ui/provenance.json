@@ -73,9 +73,9 @@
     },
     {
       "path": "src/ThemeProvider.tsx",
-      "tipo": "copia",
-      "origine": "CivicaApp/src/ThemeProvider.tsx",
-      "sha256": "4f6f2b0d2c000b734c9bde4684414c9df8e4f8c5bb94021c32b6b90f7ab754e4"
+      "tipo": "sostituto",
+      "sostituisce": "CivicaApp/src/ThemeProvider.tsx",
+      "motivo": "Palette chiara allineata al sito Francas (verde bosco/oro/crema/inchiostro) e tema predefinito chiaro."
     },
     {
       "path": "src/comune/Btn.tsx",

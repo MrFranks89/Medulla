@@ -165,11 +165,25 @@ MIGRAZIONE_004 = """
 ALTER TABLE corsi_utente ADD COLUMN tipo TEXT NOT NULL DEFAULT 'corso' CHECK (tipo IN ('corso', 'estrazione'));
 """
 
+MIGRAZIONE_005 = """
+CREATE TABLE ocr_archivio (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    document_id TEXT NOT NULL,
+    extraction_id TEXT NOT NULL,
+    nome_file TEXT NOT NULL,
+    percorso TEXT NOT NULL,
+    selezione TEXT NOT NULL DEFAULT '',
+    creato_il TEXT NOT NULL
+);
+"""
+
 MIGRAZIONI: list[tuple[int, str, str]] = [
     (1, "001_iniziale_tabelle_account_referral_duelli", MIGRAZIONE_001),
     (2, "002_rigenerazioni_corsi", MIGRAZIONE_002),
     (3, "003_utenti_eliminati", MIGRAZIONE_003),
     (4, "004_corsi_utente_tipo", MIGRAZIONE_004),
+    (5, "005_ocr_archivio", MIGRAZIONE_005),
 ]
 
 

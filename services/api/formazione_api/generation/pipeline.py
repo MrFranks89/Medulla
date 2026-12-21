@@ -202,7 +202,7 @@ def _genera_blocco(i: int, chunk, provider, validator, questions_per_check: int 
                 scarti=scarti_blocco, usage=usage)
 
 
-def generate(extraction: dict, provider=None, *, title='Corso dal documento', max_chars=8000, max_chunks=None, acknowledge_warnings: bool = False, validator=None, ripresa=None, questions_per_check: int | None = None, passing_score_check: int | None = None, passing_score_gate: int | None = None):
+def generate(extraction: dict, provider=None, *, title='Corso dal documento', max_chars=8000, max_chunks=None, acknowledge_warnings: bool = False, validator=None, ripresa=None, questions_per_check: int | None = None, passing_score_check: int | None = None, passing_score_gate: int | None = None, annullamento=None):
     """Draft generation. No partial course returned on any failed chunk.
 
     `max_chars` / `max_chunks`: tetti opzionali. Predefiniti della versione di sviluppo (richiesta
@@ -218,6 +218,10 @@ def generate(extraction: dict, provider=None, *, title='Corso dal documento', ma
     salvata valida non chiama il fornitore; ogni blocco generato è conservato prima del successivo.
     Un GenerationError durante i blocchi porta in `ripresa` quanti blocchi sono salvati. Il corso
     nasce comunque solo con tutti i blocchi: nessun corso parziale.
+
+    `annullamento`: funzione senza argomenti (generation/cancellazione.py) chiamata prima di ogni
+    blocco; se risponde vero la generazione si ferma con GenerationError('cancelled') e i blocchi
+    già conservati restano riutilizzabili.
     """
     status = extraction.get('status')
     if status not in ('ready', 'needs_review') or (status == 'needs_review' and acknowledge_warnings is not True):
@@ -248,6 +252,9 @@ def generate(extraction: dict, provider=None, *, title='Corso dal documento', ma
     modules, questions, objectives, coverage, usage_calls, scarti = [], [], [], [], [], []
     try:
         for i, chunk in enumerate(chunks, 1):
+            if annullamento is not None and annullamento():
+                raise GenerationError('cancelled',
+                                      'Generazione interrotta su richiesta: i blocchi già salvati restano riutilizzabili.')
             voce = ripresa.riprendi(i, chunk) if ripresa is not None else None
             if voce is None:
                 voce = _genera_blocco(i, chunk, provider, validator, questions_per_check=questions_per_check,

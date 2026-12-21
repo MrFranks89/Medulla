@@ -9,6 +9,16 @@ export function apiErrorMessage(payload: unknown, fallback: string): string {
   return fallback;
 }
 
+/** Codice macchina dell'errore (`detail.code`), per reagire a casi specifici
+ * (es. 'generation_in_progress' per la finestra di conflitto tra due generazioni). */
+export function apiErrorCode(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const detail = (payload as { detail?: unknown }).detail;
+  if (!detail || typeof detail !== 'object') return null;
+  const code = (detail as { code?: unknown }).code;
+  return typeof code === 'string' && code.trim() ? code : null;
+}
+
 /** Blocchi salvati di una generazione interrotta (services/api, ripresa_generazione.py). */
 export type BlocchiSalvati = { salvati: number; totali: number };
 
@@ -29,9 +39,11 @@ export function blocchiSalvati(payload: unknown): BlocchiSalvati | null {
 /** Errore della generazione con i blocchi salvati per la ripresa, se il server li indica. */
 export class ErroreGenerazione extends Error {
   readonly ripresa: BlocchiSalvati | null;
-  constructor(message: string, ripresa: BlocchiSalvati | null) {
+  readonly codice: string | null;
+  constructor(message: string, ripresa: BlocchiSalvati | null, codice: string | null = null) {
     super(message);
     this.name = 'ErroreGenerazione';
     this.ripresa = ripresa;
+    this.codice = codice;
   }
 }

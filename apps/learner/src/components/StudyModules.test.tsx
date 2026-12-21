@@ -164,6 +164,13 @@ describe('Moduli percorso di studio', () => {
       await Promise.resolve();
     });
 
+    // Il predefinito è il tema chiaro (palette Francas): si passa prima allo scuro.
+    const darkBtn0 = renderer.root.findAllByType(Button).find((b) => b.props.label === 'set-dark');
+    await act(async () => {
+      darkBtn0?.props.onPress();
+      await Promise.resolve();
+    });
+
     const cardViewsDark = renderer.root.findAllByType(View);
     const hasDarkSurface = cardViewsDark.some((v) =>
       JSON.stringify(v.props.style).includes(DARK.surface),

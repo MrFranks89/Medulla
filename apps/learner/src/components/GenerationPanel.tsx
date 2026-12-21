@@ -12,12 +12,15 @@ import {
   generationConfig,
   generationEstimate,
   generateDraft,
+  cancelGeneration,
   type GenerationConfig,
   type GenerationEstimate,
   type Draft,
   type DraftUsage,
 } from '../api/generation';
 import { ErroreGenerazione, type BlocchiSalvati } from '../api/errors';
+import { eInterruzione, useOperazioneInterrompibile } from './operazioni/OperazioneInterrompibile';
+import { SelettoreDomandeVerifica } from './generation/SelettoreDomandeVerifica';
 import {
   etichettaGenerazione,
   messaggioConfigurazione,
@@ -74,6 +77,10 @@ export function GenerationPanel({
   const [fallita, setFallita] = useState<{ messaggio: string; ripresa: BlocchiSalvati | null } | null>(
     null,
   );
+  // Interruzione e conflitto tra operazioni lunghe (richiesta del committente del 21 dicembre 2026).
+  const { esegui, elementoConflitto } = useOperazioneInterrompibile();
+  const interrompiRef = useRef<(() => void) | null>(null);
+  const [conflittoServer, setConflittoServer] = useState(false);
 
   // Pagine escluse: da prop se fornite, altrimenti fallback allo stato locale.
   const escluse = excludedPages !== undefined ? excludedPages : internalEscluse;
@@ -132,27 +139,47 @@ export function GenerationPanel({
     }
   }
 
-  async function generate(ricomincia = false) {
-    setBusy(true);
-    setError('');
-    setFallita(null);
-    try {
-      const draft = await generateDraft(extraction.id, title, ack, escluseRef.current, ricomincia, questionsPerCheck, passingScoreCheck, passingScoreGate);
-      if (alive.current) {
-        setSpesi(draft.usage ?? null);
-        onDraft(draft);
-      }
-    } catch (e) {
-      if (!alive.current) return;
-      setFallita({
-        messaggio: e instanceof Error ? e.message : 'Generazione non riuscita.',
-        ripresa: e instanceof ErroreGenerazione ? e.ripresa : null,
-      });
-      // Preventivo riletto: dopo un blocco fallito conta solo i blocchi mancanti.
-      void refresh();
-    } finally {
-      if (alive.current) setBusy(false);
-    }
+  function generate(ricomincia = false) {
+    esegui(
+      'generazione',
+      `la generazione del corso «${title}»`,
+      async (segnale, interrompi) => {
+        interrompiRef.current = interrompi;
+        setBusy(true);
+        setError('');
+        setFallita(null);
+        setConflittoServer(false);
+        try {
+          const draft = await generateDraft(extraction.id, title, ack, escluseRef.current, ricomincia, questionsPerCheck, passingScoreCheck, passingScoreGate, segnale);
+          if (alive.current) {
+            setSpesi(draft.usage ?? null);
+            onDraft(draft);
+          }
+        } catch (e) {
+          if (!alive.current) return;
+          if (eInterruzione(e, segnale)) {
+            setFallita({
+              messaggio: 'Generazione interrotta: i blocchi già elaborati restano salvati e puoi riprendere quando vuoi.',
+              ripresa: null,
+            });
+          } else if (e instanceof ErroreGenerazione && e.codice === 'generation_in_progress') {
+            // Un'altra scheda o dispositivo sta generando: il semaforo del server la protegge.
+            setConflittoServer(true);
+          } else {
+            setFallita({
+              messaggio: e instanceof Error ? e.message : 'Generazione non riuscita.',
+              ripresa: e instanceof ErroreGenerazione ? e.ripresa : null,
+            });
+          }
+          // Preventivo riletto: dopo un blocco fallito conta solo i blocchi mancanti.
+          void refresh();
+        } finally {
+          interrompiRef.current = null;
+          if (alive.current) setBusy(false);
+        }
+      },
+      () => cancelGeneration(extraction.id),
+    );
   }
 
   const disabledGenerate =
@@ -228,46 +255,26 @@ export function GenerationPanel({
       {!!fallita && <Notice text={fallita.messaggio} error />}
       {!!ripresa && <Notice text={testoRipresa(ripresa)} />}
 
-      <View style={localStyles.inputWrapper}>
-        <View style={localStyles.inputLabelRow}>
-          <Text style={[localStyles.inputLabel, dark && { color: C.text }]}>
-            Domande per ogni verifica di controllo
-          </Text>
-          <Text style={[localStyles.inputHint, dark && { color: C.textMuted }]}>
-            1–3 domande
-          </Text>
-        </View>
-        <View style={{ flexDirection: 'row', gap: 10 }}>
-          {([1, 2, 3] as const).map((n) => {
-            const sel = questionsPerCheck === n;
-            return (
-              <Pressable
-                key={n}
-                accessibilityRole="button"
-                accessibilityLabel={`Verifica di controllo: ${n} domande`}
-                accessibilityState={{ selected: sel }}
-                disabled={busy}
-                onPress={() => setQuestionsPerCheck(n)}
-                style={[
-                  localStyles.numBtn,
-                  sel && (dark ? { backgroundColor: C.teal, borderColor: C.teal } : localStyles.numBtnSelected),
-                  dark && !sel && { backgroundColor: C.surface, borderColor: C.border },
-                ]}
-              >
-                <Text
-                  style={[
-                    localStyles.numBtnText,
-                    sel && { color: 'white', fontWeight: '700' },
-                    dark && !sel && { color: C.text },
-                  ]}
-                >
-                  {n} {n === 1 ? 'domanda' : 'domande'}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </View>
+      <SelettoreDomandeVerifica value={questionsPerCheck} onChange={setQuestionsPerCheck} disabled={busy} />
+
+      {conflittoServer && (
+        <>
+          <Notice
+            error
+            text="Sul server è già in corso un'altra generazione (magari da un'altra scheda o dispositivo). Puoi terminarla e avviare questa, oppure attendere che finisca."
+          />
+          <View style={s.row}>
+            <Button
+              label="Termina quella in corso e avvia questa"
+              onPress={() => {
+                setConflittoServer(false);
+                void cancelGeneration(extraction.id).then(() => generate());
+              }}
+            />
+            <Button label="Attendi che finisca" secondary onPress={() => setConflittoServer(false)} />
+          </View>
+        </>
+      )}
 
       <View style={localStyles.actionsRow}>
         <Pressable
@@ -286,6 +293,13 @@ export function GenerationPanel({
           {busy && <ActivityIndicator color="white" size="small" style={{ marginRight: 8 }} />}
           <Text style={localStyles.primaryBtnText}>{etichettaGenerazione(busy, ripresa)}</Text>
         </Pressable>
+        {busy && (
+          <Button
+            label="Interrompi"
+            secondary
+            onPress={() => interrompiRef.current?.()}
+          />
+        )}
         {!!ripresa && (
           <Button
             label="Ricomincia da capo"
@@ -295,6 +309,7 @@ export function GenerationPanel({
           />
         )}
       </View>
+      {elementoConflitto}
 
       <RiquadriSviluppo estimate={estimate} spesi={spesi} />
 
@@ -348,24 +363,5 @@ const localStyles = StyleSheet.create({
     color: 'white',
     fontWeight: '700',
     fontSize: 15,
-  },
-  numBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.line,
-    backgroundColor: 'white',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  numBtnSelected: {
-    backgroundColor: colors.teal,
-    borderColor: colors.teal,
-  },
-  numBtnText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.ink,
   },
 });

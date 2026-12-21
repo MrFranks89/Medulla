@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
-import { Card, colors } from './ui';
+import { Button, Card, colors } from './ui';
 
 interface ExtractionProgressCardProps {
   engine: 'native' | 'docling' | 'trascrizione';
   pageCount: number | null;
   selectedPagesCount: number;
+  /** Pulsante «Interrompi» (richiesta del committente del 21 dicembre 2026). */
+  onInterrompi?: () => void;
 }
 
 function formatElapsed(totalSeconds: number): string {
@@ -26,6 +28,7 @@ export function ExtractionProgressCard({
   engine,
   pageCount,
   selectedPagesCount,
+  onInterrompi,
 }: ExtractionProgressCardProps) {
   const C = usePalette(), { dark } = useTheme();
   const [elapsed, setElapsed] = useState(0);
@@ -94,6 +97,7 @@ export function ExtractionProgressCard({
       <Text style={[progressStyles.reassurance, dark && { color: C.textMuted }]}>
         Processo attivo in background sul tuo computer. Non chiudere la finestra.
       </Text>
+      {onInterrompi && <Button label="Interrompi" secondary onPress={onInterrompi} />}
     </Card>
   );
 }

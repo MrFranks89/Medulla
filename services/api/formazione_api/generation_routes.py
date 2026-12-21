@@ -9,6 +9,7 @@ from .account.spesa_scope import scope_spesa
 from .esclusione_pagine import EsclusioneNonValida, applica_esclusione, non_lette_rimaste, registra_esclusione
 
 from .generation import GenerationError, config_status
+from .generation.cancellazione import chiave as chiave_annullamento, chiedi, chiesto, pulisci
 from .generation.chunks import plan_chunks
 from .generation.concept_provider import extract_concept_tree
 from .pagine_non_lette import messaggio_blocco
@@ -55,6 +56,8 @@ class ConceptTreeRequest(BaseModel):
 def _generation_http_error(error: GenerationError) -> HTTPException:
     if error.code == 'not_configured':
         status = 503
+    elif error.code == 'cancelled':
+        status = 409
     elif error.code.startswith('provider_') or error.code in ('invalid_generated_content', 'invented_source', 'invalid_course'):
         status = 502
     else:
@@ -119,6 +122,9 @@ def generate_course(identifier: str, body: GenerationRequest, request: Request):
     scope = scope_spesa(utente_obj)
     base_dir = getattr(store, 'base_root', None)
     user_id = getattr(utente_obj, 'user_id', None) or 'local'
+    # Annullamento cooperativo (generation/cancellazione.py): a inizio corsa nessun residuo.
+    key_annullo = chiave_annullamento(user_id, identifier, 'corso')
+    pulisci(key_annullo)
     if body.restart:
         from .account.config import is_admin_email
 
@@ -139,7 +145,8 @@ def generate_course(identifier: str, body: GenerationRequest, request: Request):
                                   title=body.title.strip(), acknowledge_warnings=body.acknowledgeWarnings,
                                   questions_per_check=body.questionsPerCheck,
                                   passing_score_check=body.passingScoreCheck,
-                                  passing_score_gate=body.passingScoreGate)
+                                  passing_score_gate=body.passingScoreGate,
+                                  annullamento=lambda: chiesto(key_annullo))
     except SpesaRifiuto as rifiuto:
         detail = {'code': rifiuto.code, 'message': str(rifiuto)}
         if getattr(rifiuto, 'scope', None):
@@ -202,9 +209,14 @@ def concept_tree(identifier: str, request: Request, body: ConceptTreeRequest | N
             pass
 
     corsa_id = uuid.uuid4().hex
-    scope = scope_spesa(getattr(request.state, 'utente', None))
+    utente_obj = getattr(request.state, 'utente', None)
+    scope = scope_spesa(utente_obj)
+    user_id = getattr(utente_obj, 'user_id', None) or 'local'
+    key_annullo = chiave_annullamento(user_id, identifier, 'mappa')
+    pulisci(key_annullo)
     try:
-        esito = genera_mappa_con_tetto(extraction, provider, store, corsa_id=corsa_id, escluse=exclude_pages, scope=scope)
+        esito = genera_mappa_con_tetto(extraction, provider, store, corsa_id=corsa_id, escluse=exclude_pages, scope=scope,
+                                       annullamento=lambda: chiesto(key_annullo))
     except SpesaRifiuto as rifiuto:
         detail = {'code': rifiuto.code, 'message': str(rifiuto)}
         if getattr(rifiuto, 'scope', None):
@@ -233,6 +245,24 @@ def get_concept_tree(identifier: str, request: Request):
         'treeHash': record.get('treeHash', ''),
         'warnings': record.get('warnings', []),
     }
+
+
+@router.post('/extractions/{identifier}/generation/cancel', status_code=200)
+def cancel_generation(identifier: str, request: Request):
+    """Pulsante «Interrompi» dell'app: il ciclo a blocchi si ferma al blocco successivo."""
+    utente_obj = getattr(request.state, 'utente', None)
+    user_id = getattr(utente_obj, 'user_id', None) or 'local'
+    chiedi(chiave_annullamento(user_id, identifier, 'corso'))
+    return {'cancelled': True}
+
+
+@router.post('/extractions/{identifier}/concept-tree/cancel', status_code=200)
+def cancel_concept_tree(identifier: str, request: Request):
+    """Come sopra, per la mappa concettuale."""
+    utente_obj = getattr(request.state, 'utente', None)
+    user_id = getattr(utente_obj, 'user_id', None) or 'local'
+    chiedi(chiave_annullamento(user_id, identifier, 'mappa'))
+    return {'cancelled': True}
 
 
 @router.get('/drafts/{identifier}')

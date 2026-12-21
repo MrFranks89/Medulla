@@ -2,19 +2,21 @@ import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
 
+// Palette base allineata al sito Francas: verde bosco primario, inchiostro per i
+// titoli, verde-chiaro per i fondi di avviso, grigio-verde per i filetti.
 export const colors = {
-  navy: '#132c3e',
-  teal: '#087e83',
-  pale: '#e6f4f1',
-  ink: '#263f50',
-  muted: '#637b88',
-  line: '#d9e4e8',
-  tierBase: '#2563eb',
-  tierBaseBg: '#eff6ff',
-  tierPro: '#d97706',
-  tierProBg: '#fffbeb',
-  tierUltra: '#7c3aed',
-  tierUltraBg: '#faf5ff',
+  navy: '#14213B',
+  teal: '#01401A',
+  pale: '#E3EFE7',
+  ink: '#3D4B3F',
+  muted: '#55625a',
+  line: '#d8dfd9',
+  tierBase: '#01401A',
+  tierBaseBg: '#E3EFE7',
+  tierPro: '#B98A2E',
+  tierProBg: '#F9EED7',
+  tierUltra: '#14213B',
+  tierUltraBg: '#F4EFE4',
 };
 export function Button({
   label,
@@ -37,7 +39,7 @@ export function Button({
       onPress={onPress}
       style={({ pressed }) => [
         styles.button,
-        dark && { backgroundColor: '#0e7490' },
+        dark && { backgroundColor: '#0E5A34' },
         secondary &&
           (dark
             ? { backgroundColor: C.surfaceHover, borderWidth: 1, borderColor: C.border }
@@ -86,7 +88,7 @@ export function useUiStyles() {
     if (!dark) return styles;
     return StyleSheet.create({
       card: { ...styles.card, backgroundColor: C.surface, borderColor: C.border },
-      button: { ...styles.button, backgroundColor: '#0e7490' },
+      button: { ...styles.button, backgroundColor: '#0E5A34' },
       secondary: { backgroundColor: C.surfaceHover },
       buttonText: styles.buttonText,
       notice: { ...styles.notice, backgroundColor: C.surfaceHover },

@@ -143,8 +143,13 @@ def _fusione_gerarchica(trees: list[dict], chiama_fusione, fan_in: int = 8) -> d
 
 def albero_multiblocco(blocks: list[dict], provider, *, chiama_mappa, chiama_fusione,
                        cache: dict | None = None, impronta_comune: str = '',
-                       store_root: Path | None = None, extraction_id: str | None = None) -> dict:
-    """Estrae l'albero concettuale per tutti i blocchi con orchestrazione MAP + REDUCE."""
+                       store_root: Path | None = None, extraction_id: str | None = None,
+                       annullamento=None) -> dict:
+    """Estrae l'albero concettuale per tutti i blocchi con orchestrazione MAP + REDUCE.
+
+    `annullamento`: funzione senza argomenti (generation/cancellazione.py) chiamata prima di
+    ogni blocco; se risponde vero si esce con GenerationError('cancelled') e gli alberi
+    parziali già conservati restano in cache per il tentativo successivo."""
     chunks = plan_chunks(blocks)
     if not chunks:
         tree = {'rootTitle': '', 'branches': []}
@@ -167,6 +172,9 @@ def albero_multiblocco(blocks: list[dict], provider, *, chiama_mappa, chiama_fus
     complete = True
 
     for chunk in chunks:
+        if annullamento is not None and annullamento():
+            raise GenerationError('cancelled',
+                                  'Generazione della mappa interrotta su richiesta: i blocchi già elaborati restano in cache.')
         chunk_source_ids = sorted(set(p.source_id for p in chunk.pieces))
         impronta_attesa = impronta_chunk(fornitore, modello, chunk) if fornitore and modello else None
         cached_entry = cache.get('chunks', {}).get(chunk.id) if cache else None

@@ -253,12 +253,30 @@ def extract(identifier: str, body: ExtractionRequest, request: Request):
                 )
             elif engine == 'native':
                 blocks, warnings, status = native_extract(store.path(identifier, 'source'), document['kind'], start, end, pages=pages)
+                # OCR predefinito (ocr_automatico.py): le scansioni si leggono subito, niente avvisi.
+                from .ocr_automatico import filtra_avvisi_nativi, ocr_automatico_attivo
+                if ocr_automatico_attivo():
+                    from .pagine_non_lette import pagine_non_lette
+                    if pagine_non_lette(warnings):
+                        from .docling_adapter import docling_extract
+                        blocks, warnings, status = docling_extract(store.path(identifier, 'source'), document['kind'], start, end)
+                        engine = 'docling'
+                    else:
+                        warnings = filtra_avvisi_nativi(warnings)
             else:
                 from .docling_adapter import docling_extract
                 blocks, warnings, status = docling_extract(store.path(identifier, 'source'), document['kind'], start, end)
 
             page_count = len(pages) if pages is not None else (end - start + 1 if start else None)
             result = {'id': extraction_id, 'documentId': identifier, 'selection': body.selection.model_dump(), 'pageCount': page_count, 'blocks': blocks, 'warnings': warnings, 'status': status, 'engine': engine}
+            # Archivio del testo OCR sullo spazio Aruba + riga in tabella (ocr_archivio.py).
+            if engine == 'docling':
+                from .ocr_archivio import archivia
+                user_id = getattr(utente, 'user_id', None) or 'local'
+                destinazione = archivia(base_dir, user_id, identifier, extraction_id,
+                                        document.get('name', 'documento'), blocks, body.selection.model_dump())
+                if destinazione:
+                    result['ocrArchivedTo'] = destinazione
             store.save(extraction_id, 'extraction.json', result)
             return result
     except CourseLimitReached as limit_err:

@@ -24,15 +24,16 @@ function Probe() {
   const { setMode } = useTheme();
   return <>
     <Text testID="testo" style={st.btnText}>x</Text>
-    <TouchableOpacity testID="light" onPress={() => setMode('light')} />
+    <TouchableOpacity testID="dark" onPress={() => setMode('dark')} />
   </>;
 }
 
 test('useStyles segue il tema scelto', async () => {
   let view!: Renderer.ReactTestRenderer;
+  // Il predefinito per i nuovi utenti è il tema chiaro (palette Francas).
   await act(async () => { view = Renderer.create(<ThemeProvider><Probe /></ThemeProvider>); });
-  expect(view.root.findByProps({ testID: 'testo' }).props.style.color).toBe(DARK.text);
-  await act(async () => { view.root.findByProps({ testID: 'light' }).props.onPress(); });
   expect(view.root.findByProps({ testID: 'testo' }).props.style.color).toBe(LIGHT.text);
+  await act(async () => { view.root.findByProps({ testID: 'dark' }).props.onPress(); });
+  expect(view.root.findByProps({ testID: 'testo' }).props.style.color).toBe(DARK.text);
   act(() => view.unmount());
 });

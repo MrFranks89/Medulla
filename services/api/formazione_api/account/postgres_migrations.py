@@ -133,11 +133,27 @@ POSTGRES_MIGRAZIONE_004: list[str] = [
     """,
 ]
 
+POSTGRES_MIGRAZIONE_005: list[str] = [
+    """
+    CREATE TABLE IF NOT EXISTS medulla_ocr_archivio (
+        id VARCHAR(64) PRIMARY KEY,
+        user_id VARCHAR(64) NOT NULL,
+        document_id VARCHAR(64) NOT NULL,
+        extraction_id VARCHAR(64) NOT NULL,
+        nome_file VARCHAR(255) NOT NULL,
+        percorso VARCHAR(512) NOT NULL,
+        selezione VARCHAR(255) NOT NULL DEFAULT '',
+        creato_il VARCHAR(40) NOT NULL
+    )
+    """,
+]
+
 POSTGRES_MIGRAZIONI: list[tuple[int, str, list[str]]] = [
     (1, "001_iniziale_tabelle_account_referral_duelli", POSTGRES_MIGRAZIONE_001),
     (2, "002_rigenerazioni_corsi", POSTGRES_MIGRAZIONE_002),
     (3, "003_utenti_eliminati", POSTGRES_MIGRAZIONE_003),
     (4, "004_corsi_utente_tipo", POSTGRES_MIGRAZIONE_004),
+    (5, "005_ocr_archivio", POSTGRES_MIGRAZIONE_005),
 ]
 
 

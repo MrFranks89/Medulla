@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
 import type { ConceptNode, ConceptTree } from '@formazione/contracts';
-import { fetchConceptTree } from '../api/generation';
+import { cancelConceptTree, fetchConceptTree } from '../api/generation';
+import { eInterruzione, useOperazioneInterrompibile } from './operazioni/OperazioneInterrompibile';
 import { Button, Notice, colors, useUiStyles } from './ui';
 import { ConceptTreeViewer } from './ConceptTreeViewer';
 
@@ -23,18 +24,34 @@ export function ConceptTreeSection({
   const [conceptTree, setConceptTree] = useState<ConceptTree | null>(null);
   const [conceptBusy, setConceptBusy] = useState(false);
   const [conceptError, setConceptError] = useState('');
+  // Interruzione e conflitto tra operazioni lunghe (richiesta del committente del 21 dicembre 2026).
+  const { esegui, elementoConflitto } = useOperazioneInterrompibile();
+  const interrompiRef = useRef<(() => void) | null>(null);
 
-  async function generateConceptTree() {
-    setConceptBusy(true);
-    setConceptError('');
-    try {
-      const tree = await fetchConceptTree(extractionId, excludedPages);
-      setConceptTree(tree);
-    } catch (e) {
-      setConceptError(e instanceof Error ? e.message : 'Mappa concettuale non disponibile.');
-    } finally {
-      setConceptBusy(false);
-    }
+  function generateConceptTree() {
+    esegui(
+      'mappa',
+      'la generazione della mappa concettuale',
+      async (segnale, interrompi) => {
+        interrompiRef.current = interrompi;
+        setConceptBusy(true);
+        setConceptError('');
+        try {
+          const tree = await fetchConceptTree(extractionId, excludedPages, segnale);
+          setConceptTree(tree);
+        } catch (e) {
+          if (eInterruzione(e, segnale)) {
+            setConceptError('Generazione della mappa interrotta: i blocchi già elaborati restano salvati e puoi riprenderla quando vuoi.');
+          } else {
+            setConceptError(e instanceof Error ? e.message : 'Mappa concettuale non disponibile.');
+          }
+        } finally {
+          interrompiRef.current = null;
+          setConceptBusy(false);
+        }
+      },
+      () => cancelConceptTree(extractionId),
+    );
   }
 
   return (
@@ -60,7 +77,11 @@ export function ConceptTreeSection({
           onPress={generateConceptTree}
         />
         {conceptBusy && <ActivityIndicator color={dark ? C.teal : colors.teal} size="small" />}
+        {conceptBusy && (
+          <Button label="Interrompi" secondary onPress={() => interrompiRef.current?.()} />
+        )}
       </View>
+      {elementoConflitto}
       {!!conceptError && <Notice text={conceptError} error />}
       {conceptTree && conceptTree.complete === false && (
         <View style={localStyles.partialBanner}>

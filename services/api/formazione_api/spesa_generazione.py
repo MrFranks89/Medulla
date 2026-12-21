@@ -372,7 +372,7 @@ def genera_con_tetto(extraction: dict, provider, store, corsa_id: str, escluse=(
             corsa['esito'] = 'completata'
             return risultato
         except GenerationError as error:
-            corsa['esito'] = 'arrestata' if error.code == 'budget_guard' else 'fallita'
+            corsa['esito'] = 'arrestata' if error.code == 'budget_guard' else ('annullata' if error.code == 'cancelled' else 'fallita')
             corsa['errore'] = dict(code=error.code, message=oscura(str(error)))
             raise
         except Exception as error:
@@ -388,9 +388,9 @@ def genera_con_tetto(extraction: dict, provider, store, corsa_id: str, escluse=(
         GENERAZIONE_IN_CORSO.release()
 
 
-def genera_mappa_con_tetto(extraction: dict, provider, store, corsa_id: str, escluse=(), scope: str = 'local') -> dict:
+def genera_mappa_con_tetto(extraction: dict, provider, store, corsa_id: str, escluse=(), scope: str = 'local', annullamento=None) -> dict:
     from .spesa_mappa import genera_mappa_con_tetto as _genera_mappa
-    return _genera_mappa(extraction, provider, store, corsa_id, escluse=escluse, scope=scope)
+    return _genera_mappa(extraction, provider, store, corsa_id, escluse=escluse, scope=scope, annullamento=annullamento)
 
 
 def trascrivi_con_tetto(store, durata_secondi: float, chiama, scope: str = 'local', **kwargs):

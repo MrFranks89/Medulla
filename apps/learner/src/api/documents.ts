@@ -72,11 +72,13 @@ export function extractDocument(
   id: string,
   selection: PageSelection,
   engine: 'native' | 'docling' | 'trascrizione',
+  signal?: AbortSignal,
 ) {
   return request<Extraction>(`/documents/${id}/extract`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ selection, engine }),
+    signal,
   });
 }
 export async function deleteDocument(id: string): Promise<void> {

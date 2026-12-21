@@ -154,7 +154,7 @@ def valuta_mappa(extraction: dict, provider, store, escluse=(), scope: str = 'lo
     }
 
 
-def genera_mappa_con_tetto(extraction: dict, provider, store, corsa_id: str, escluse=(), scope: str = 'local') -> dict:
+def genera_mappa_con_tetto(extraction: dict, provider, store, corsa_id: str, escluse=(), scope: str = 'local', annullamento=None) -> dict:
     """Generazione della mappa concettuale con preventivo, limiti e registro."""
     stima = valuta_mappa(extraction, provider, store, escluse=escluse, scope=scope)
     decidi(stima, store, scope=scope)
@@ -222,10 +222,11 @@ def genera_mappa_con_tetto(extraction: dict, provider, store, corsa_id: str, esc
                 impronta_comune=stima['impronta'],
                 store_root=store.root,
                 extraction_id=extraction.get('id', ''),
+                annullamento=annullamento,
             )
             corsa['esito'] = 'completata'
         except GenerationError as error:
-            corsa['esito'] = 'arrestata' if error.code == 'budget_guard' else 'fallita'
+            corsa['esito'] = 'arrestata' if error.code == 'budget_guard' else ('annullata' if error.code == 'cancelled' else 'fallita')
             corsa['errore'] = dict(code=error.code, message=oscura(str(error)))
             raise
         except Exception as error:

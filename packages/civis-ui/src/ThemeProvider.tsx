@@ -4,20 +4,22 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { C as DARK } from './tema';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
+// Palette chiara allineata al sito Francas (mappatura_sito_francas_per_kimi.md):
+// verde bosco + oro su fondi crema, testo blu notte (inchiostro), bordi grigio-verde.
 export const LIGHT: typeof DARK = {
   ...DARK,
-  bg: '#f5f7fa', surface: '#ffffff', surfaceHover: '#e7edf4',
-  border: '#bcc8d6', borderSubtle: '#d9e1ea',
-  text: '#132238', textMuted: '#3d4f67', textDim: '#465972', textVeryDim: '#52637a',
-  green: '#15803d', greenBg: '#dcfce7', greenText: '#166534',
-  red: '#b91c1c', redBg: '#fee2e2', redText: '#b91c1c',
-  yellow: '#795500', yellowBg: '#fef3c7', orange: '#9a3412', orangeBg: '#ffedd5',
-  teal: '#0e6474', selBg: '#e0e7ff', selBorder: '#4f46e5',
-  greenPrimary: '#356b2c', greenSoft: '#2e6328', greenAccent: '#356b2c',
-  scenario: '#8a5200', gold: '#795500', surfaceDark: '#edf2f7',
-  divider: '#c5d0dc', dividerFaint: '#c5d0dc88', lightText: '#2d4058',
-  inputBg: '#ffffff', indigoLight: '#4940bb', indigoPale: '#4338a5',
-  fuchsia: '#86198f', magenta: '#86198f', lightMuted: '#465972', optionText: '#1f314a',
+  bg: '#FDFBF6', surface: '#ffffff', surfaceHover: '#F4EFE4',
+  border: '#8A948C', borderSubtle: '#d8dfd9',
+  text: '#14213B', textMuted: '#3D4B3F', textDim: '#3D4B3F', textVeryDim: '#55625a',
+  green: '#01401A', greenBg: '#E3EFE7', greenText: '#01401A',
+  red: '#B3261E', redBg: '#fbe9e7', redText: '#B3261E',
+  yellow: '#8a6a1f', yellowBg: '#F9EED7', orange: '#B98A2E', orangeBg: '#F9EED7',
+  teal: '#0E5A34', selBg: '#E3EFE7', selBorder: '#01401A',
+  greenPrimary: '#01401A', greenSoft: '#0E5A34', greenAccent: '#0E5A34',
+  scenario: '#B98A2E', gold: '#B98A2E', surfaceDark: '#F4EFE4',
+  divider: '#c9d2cb', dividerFaint: '#8A948C55', lightText: '#3D4B3F',
+  inputBg: '#ffffff', indigoLight: '#0E5A34', indigoPale: '#01401A',
+  fuchsia: '#B98A2E', magenta: '#8a6a1f', lightMuted: '#3D4B3F', optionText: '#14213B',
 };
 export const THEME_STORAGE_KEY = 'civis.ui.theme';
 export function resolveTheme(mode: ThemeMode, system: string | null | undefined) {
@@ -26,7 +28,7 @@ export function resolveTheme(mode: ThemeMode, system: string | null | undefined)
 const Context = createContext({ C: DARK, mode: 'system' as ThemeMode, dark: true, setMode: (_mode: ThemeMode) => {} });
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const system = useColorScheme();
-  const [mode, setPreference] = useState<ThemeMode>('dark');
+  const [mode, setPreference] = useState<ThemeMode>('light');
   // Una scelta fatta prima che AsyncStorage risponda ha sempre precedenza sul
   // valore persistito: altrimenti la promessa vecchia la sovrascriveva.
   const changedBeforeLoad = useRef(false);
