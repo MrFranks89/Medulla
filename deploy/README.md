@@ -74,3 +74,21 @@ La build statica viene generata in `apps/learner/dist/`.
    curl -i https://89.46.107.24/api/auth/config   # atteso: HTTP 200 JSON {"auth_required": true, ...}
    curl -i https://89.46.107.24/                  # atteso: HTTP 200 text/html (index.html Medulla)
    ```
+
+## 5. Installazione guidata e OCR predefinito (21 dicembre 2026)
+
+Per installare o aggiornare in un solo passo:
+
+```bash
+sudo bash deploy/installa_vps.sh
+```
+
+Lo script clona/aggiorna il repository in `/opt/medulla`, crea il `.venv`, installa le dipendenze **incluso docling**, scarica una tantum i modelli OCR (~1,4 GB in `/opt/medulla/modelli-docling`), prepara `.env`, registra il servizio systemd e la configurazione nginx.
+
+Nel `.env` del VPS impostare:
+
+- `DB_BACKEND=mysql` con le credenziali MySQL Aruba del VPS;
+- `DOCLING_ARTIFACTS_PATH=/opt/medulla/modelli-docling` e `OCR_AUTO_DEFAULT=1`: le pagine scansionate vengono lette subito con l'OCR, senza gli avvisi «probabile scansione: richiede OCR» ed «Estrazione nativa: immagini…» (richiesta del committente: in questa versione non devono comparire);
+- `OCR_ARCHIVE_FTP_HOST/USER/PASSWORD`, `OCR_ARCHIVE_PATH=/www.francas.it/formazione/medulla/OCR`, `OCR_ARCHIVE_PUBLIC_URL=https://www.francas.it/formazione/medulla/OCR`: ogni testo OCR viene archiviato sullo spazio web e registrato nella tabella `ocr_archivio` (id utente, nome file, percorso), così non si ripaga la lettura. Sul VPS il salvataggio può avvenire anche direttamente su disco: basta che la cartella sia raggiungibile dal processo.
+
+Per la versione di prova su Render i valori dell'archivio puntano a `/provasito/formazione/medulla/OCR`; l'OCR predefinito resta spento (i modelli non entrano nel piano gratuito).

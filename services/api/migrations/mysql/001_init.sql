@@ -114,8 +114,20 @@ CREATE TABLE IF NOT EXISTS medulla_duelli_giocate (
         REFERENCES medulla_duelli(duello_id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS medulla_ocr_archivio (
+    id VARCHAR(64) PRIMARY KEY,
+    user_id VARCHAR(64) NOT NULL,
+    document_id VARCHAR(64) NOT NULL,
+    extraction_id VARCHAR(64) NOT NULL,
+    nome_file VARCHAR(255) NOT NULL,
+    percorso VARCHAR(512) NOT NULL,
+    selezione VARCHAR(255) NOT NULL DEFAULT '',
+    creato_il VARCHAR(40) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 INSERT IGNORE INTO medulla_schema_version (version, nome, applicato_il) VALUES
     (1, '001_iniziale_tabelle_account_referral_duelli', UTC_TIMESTAMP()),
     (2, '002_rigenerazioni_corsi', UTC_TIMESTAMP()),
     (3, '003_utenti_eliminati', UTC_TIMESTAMP()),
-    (4, '004_corsi_utente_tipo', UTC_TIMESTAMP());
+    (4, '004_corsi_utente_tipo', UTC_TIMESTAMP()),
+    (5, '005_ocr_archivio', UTC_TIMESTAMP());
