@@ -95,16 +95,21 @@ class Lesson(Model):
     questionIds: list[str]
 
 
-class Exam(Model):
+class Exam(_SenzaNulli):
+    _FACOLTATIVI: ClassVar[frozenset[str]] = frozenset({'questionsPerAttempt'})
     id: str
     questionIds: list[str] = Field(min_length=1)
     mode: Literal['practice', 'gate']
+    questionsPerAttempt: StrictInt | None = Field(default=None, ge=1)
     passingScore: StrictInt = Field(ge=1)
     maxAttempts: StrictInt | None
 
     @model_validator(mode='after')
     def soglia_non_sotto_il_minimo(self):
-        errore = errore_soglia_minima(self.passingScore, len(self.questionIds))
+        if self.questionsPerAttempt is not None and self.questionsPerAttempt > len(self.questionIds):
+            raise ValueError('questionsPerAttempt supera il numero di domande nel pool')
+        dimensione = self.questionsPerAttempt if self.questionsPerAttempt is not None else len(self.questionIds)
+        errore = errore_soglia_minima(self.passingScore, dimensione)
         if errore:
             raise ValueError(errore)
         return self
@@ -168,7 +173,8 @@ class Course(Model):
             if module.exam:
                 exam = module.exam
                 unique(exam.questionIds)
-                if exam.passingScore > len(exam.questionIds) or (exam.maxAttempts is not None and exam.maxAttempts < 1):
+                dimensione = exam.questionsPerAttempt if exam.questionsPerAttempt is not None else len(exam.questionIds)
+                if exam.passingScore > dimensione or (exam.maxAttempts is not None and exam.maxAttempts < 1):
                     raise ValueError('Regole esame non valide')
                 if any(qid not in questions or questions[qid].moduleId != module.id for qid in exam.questionIds):
                     raise ValueError('Domanda esame non valida')

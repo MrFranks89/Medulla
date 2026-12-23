@@ -1,14 +1,16 @@
 """HTTP boundary for generation; provider is configured on the server only."""
 import logging
 import uuid
+from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
 from .account.corsi import consuma_rigenerazione, puo_rigenerare, salva_corso_utente
 from .account.spesa_scope import scope_spesa
 from .esclusione_pagine import EsclusioneNonValida, applica_esclusione, non_lette_rimaste, registra_esclusione
 
 from .generation import GenerationError, config_status
+from .generation.soglia import errore_soglia_minima
 from .generation.cancellazione import chiave as chiave_annullamento, chiedi, chiesto, pulisci
 from .generation.chunks import plan_chunks
 from .generation.concept_provider import extract_concept_tree
@@ -42,10 +44,35 @@ class GenerationRequest(BaseModel):
     restart: StrictBool = False
     # Numero di domande per ogni verifica di controllo del modulo (1..3, default 2)
     questionsPerCheck: int = Field(default=2, ge=1, le=3)
+    # Modalità verifica pre-generazione: 'auto' (default), 'practice' (controllo), 'gate' (sbarramento)
+    examMode: Literal['auto', 'practice', 'gate'] = 'auto'
     # Risposte corrette richieste nel test di controllo (opzionale)
-    passingScoreCheck: int | None = Field(default=None, ge=1, le=10)
+    passingScoreCheck: StrictInt | None = Field(default=None, ge=1, le=10)
     # Risposte corrette richieste nell'esame di sbarramento (None = non impostato)
-    passingScoreGate: int | None = Field(default=None, ge=1, le=20)
+    passingScoreGate: StrictInt | None = Field(default=None, ge=1, le=20)
+    # Tentativi massimi per verifica (None = illimitati)
+    maxAttempts: StrictInt | None = Field(default=None, ge=1, le=20)
+
+    @model_validator(mode='after')
+    def _valida_soglie(self):
+        n = self.questionsPerCheck
+        if self.passingScoreCheck is not None:
+            if self.passingScoreCheck > n:
+                raise ValueError(
+                    f'La soglia del test di controllo ({self.passingScoreCheck}) '
+                    f'non può superare le domande per verifica ({n}).'
+                )
+            if err := errore_soglia_minima(self.passingScoreCheck, n):
+                raise ValueError(f'Test di controllo: {err}.')
+        if self.passingScoreGate is not None:
+            if self.passingScoreGate > n:
+                raise ValueError(
+                    f"La soglia dell'esame di sbarramento ({self.passingScoreGate}) "
+                    f'non può superare le domande per verifica ({n}).'
+                )
+            if err := errore_soglia_minima(self.passingScoreGate, n):
+                raise ValueError(f'Esame di sbarramento: {err}.')
+        return self
 
 
 class ConceptTreeRequest(BaseModel):
@@ -144,8 +171,10 @@ def generate_course(identifier: str, body: GenerationRequest, request: Request):
                                   scope=scope,
                                   title=body.title.strip(), acknowledge_warnings=body.acknowledgeWarnings,
                                   questions_per_check=body.questionsPerCheck,
+                                  exam_mode=body.examMode,
                                   passing_score_check=body.passingScoreCheck,
                                   passing_score_gate=body.passingScoreGate,
+                                  max_attempts=body.maxAttempts,
                                   annullamento=lambda: chiesto(key_annullo))
     except SpesaRifiuto as rifiuto:
         detail = {'code': rifiuto.code, 'message': str(rifiuto)}

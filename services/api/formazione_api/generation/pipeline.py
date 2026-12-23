@@ -5,9 +5,10 @@ from pydantic import ValidationError
 from .chunks import Chunk, SourcePiece, dimezza_chunk, plan_chunks
 from .bozze import errore_forma
 from .errors import GenerationError
+from .lezioni import calcola_copertura_fonti, raggruppa_slide_in_lezioni
 from .models import OPZIONI_VERO_FALSO, Course, ModuleDraft, Source, violazioni_domanda
 from .selection import create_provider
-from .soglia import SOGLIA_SUPERAMENTO_PERCENTO, soglia_minima, soglia_predefinita  # noqa: F401 (letti anche come pipeline.*)
+from .soglia import SOGLIA_SUPERAMENTO_PERCENTO, errore_soglia_minima, soglia_minima, soglia_predefinita  # noqa: F401 (letti anche come pipeline.*)
 from .source_refs import ripara_lista_refs
 from .telemetry import aggregate_usage, call_usage
 
@@ -96,7 +97,8 @@ def _chiama_provider_con_dimezzamento(chunk, provider, dimezzamenti: int = 0) ->
 
 def _genera_blocco(i: int, chunk, provider, validator, questions_per_check: int | None = None,
                    passing_score_check: int | None = None, passing_score_gate: int | None = None,
-                   fine_capitolo: bool = True) -> dict:
+                   fine_capitolo: bool = True, exam_mode: str = 'auto',
+                   max_attempts: int | None = None) -> dict:
     """Il blocco in posizione i: chiamata al fornitore (con un secondo tentativo per una bozza non
     valida), regole di qualità, validatore incrociato. Restituisce la voce del blocco, la stessa
     conservata per la ripresa: modulo, domande con i loro id, obiettivi, copertura, scarti, usage."""
@@ -178,31 +180,68 @@ def _genera_blocco(i: int, chunk, provider, validator, questions_per_check: int 
         # Un modulo senza domande non è un modulo valido: il blocco fallisce come prima dello scarto.
         raise GenerationError('invalid_generated_content', f'Contenuto AI non valido: {avviso_scarti(len(scarti_blocco))} '
                               f'nel blocco {chunk.id} ({", ".join(s["rule"] for s in scarti_blocco)}), nessuna rimasta')
-    if questions_per_check is not None and questions_per_check > 0:
-        ids = ids[:questions_per_check]
-        domande = [d for d in domande if d['id'] in set(ids)]
-    slides = [dict(id=f'slide-{i}-{j}', **slide.model_dump()) for j, slide in enumerate(draft.slides, 1)]
-    if passing_score_gate is not None:
-        exam_mode = 'gate'
-        p_score = min(len(ids), max(soglia_minima(len(ids)), passing_score_gate))
+    # Conserva l'intero pool valido di domande del modulo (Blocco E): niente taglio distruttivo.
+    pool_size = len(ids)
+    questions_per_attempt = (
+        min(pool_size, questions_per_check)
+        if questions_per_check is not None and questions_per_check > 0
+        else None
+    )
+    # Blocco F: assemblaggio multi-lezione quando il blocco è denso (>= 6 slide).
+    lezioni, proprietario_lezione = raggruppa_slide_in_lezioni(i, draft.title, list(draft.slides), ids)
+    domande = [{**d, 'lessonId': proprietario_lezione[d['id']]} for d in domande]
+    if exam_mode in ('practice', 'gate'):
+        resolved_mode = exam_mode
+    elif passing_score_gate is not None:
+        resolved_mode = 'gate'
     else:
         # Domande di due tipi (richiesta del committente del 3 dicembre 2026): normali (practice)
         # alla fine di ogni paragrafo, bloccanti (gate) alla fine di ogni capitolo — o gruppo di
         # paragrafi dello stesso capitolo — e comunque nell'ultimo modulo del corso.
-        if fine_capitolo:
-            exam_mode = 'gate'
-            p_score = soglia_predefinita(len(ids))
+        resolved_mode = 'gate' if fine_capitolo else 'practice'
+
+    n_eff = questions_per_attempt if questions_per_attempt is not None else pool_size
+    if resolved_mode == 'gate':
+        if passing_score_gate is not None:
+            if passing_score_gate > n_eff:
+                raise GenerationError(
+                    'invalid_exam_rules',
+                    f"La soglia dell'esame di sbarramento ({passing_score_gate}) supera le domande somministrate ({n_eff}).",
+                )
+            if err := errore_soglia_minima(passing_score_gate, n_eff):
+                raise GenerationError('invalid_exam_rules', f'Esame di sbarramento: {err}.')
+            p_score = passing_score_gate
         else:
-            exam_mode = 'practice'
-            p_score = min(len(ids), passing_score_check) if passing_score_check is not None else soglia_predefinita(len(ids))
-    modulo = dict(id=module_id, title=draft.title, lessons=[dict(id=lesson_id, title=draft.title, slides=slides, questionIds=ids)],
-                  exam=dict(id=f'exam-{i}', questionIds=ids, mode=exam_mode, passingScore=p_score, maxAttempts=None))
+            p_score = soglia_predefinita(n_eff)
+    else:
+        if passing_score_check is not None:
+            if passing_score_check > n_eff:
+                raise GenerationError(
+                    'invalid_exam_rules',
+                    f'La soglia del test di controllo ({passing_score_check}) supera le domande somministrate ({n_eff}).',
+                )
+            if err := errore_soglia_minima(passing_score_check, n_eff):
+                raise GenerationError('invalid_exam_rules', f'Test di controllo: {err}.')
+            p_score = passing_score_check
+        else:
+            p_score = soglia_predefinita(n_eff)
+
+    exam_payload = dict(
+        id=f'exam-{i}',
+        questionIds=ids,
+        mode=resolved_mode,
+        passingScore=p_score,
+        maxAttempts=max_attempts,
+    )
+    if questions_per_attempt is not None and questions_per_attempt < pool_size:
+        exam_payload['questionsPerAttempt'] = questions_per_attempt
+    modulo = dict(id=module_id, title=draft.title, lessons=lezioni, exam=exam_payload)
     copertura = dict(chunkId=chunk.id, moduleId=module_id, pieces=[dict(sourceId=p.source_id, start=p.start, end=p.end) for p in chunk.pieces])
     return dict(chunkId=chunk.id, modulo=modulo, domande=domande, obiettivi=list(draft.objectives), copertura=copertura,
                 scarti=scarti_blocco, usage=usage)
 
 
-def generate(extraction: dict, provider=None, *, title='Corso dal documento', max_chars=8000, max_chunks=None, acknowledge_warnings: bool = False, validator=None, ripresa=None, questions_per_check: int | None = None, passing_score_check: int | None = None, passing_score_gate: int | None = None, annullamento=None):
+def generate(extraction: dict, provider=None, *, title='Corso dal documento', max_chars=8000, max_chunks=None, acknowledge_warnings: bool = False, validator=None, ripresa=None, questions_per_check: int | None = None, passing_score_check: int | None = None, passing_score_gate: int | None = None, exam_mode: str = 'auto', max_attempts: int | None = None, annullamento=None):
     """Draft generation. No partial course returned on any failed chunk.
 
     `max_chars` / `max_chunks`: tetti opzionali. Predefiniti della versione di sviluppo (richiesta
@@ -223,6 +262,19 @@ def generate(extraction: dict, provider=None, *, title='Corso dal documento', ma
     blocco; se risponde vero la generazione si ferma con GenerationError('cancelled') e i blocchi
     già conservati restano riutilizzabili.
     """
+    if questions_per_check is not None and questions_per_check > 0:
+        for label, score in (
+            ('Test di controllo', passing_score_check),
+            ('Esame di sbarramento', passing_score_gate),
+        ):
+            if score is not None:
+                if score > questions_per_check:
+                    raise GenerationError(
+                        'invalid_exam_rules',
+                        f'{label}: la soglia ({score}) supera le domande per verifica ({questions_per_check}).',
+                    )
+                if err := errore_soglia_minima(score, questions_per_check):
+                    raise GenerationError('invalid_exam_rules', f'{label}: {err}.')
     status = extraction.get('status')
     if status not in ('ready', 'needs_review') or (status == 'needs_review' and acknowledge_warnings is not True):
         raise GenerationError('needs_review', 'Verificare prima i problemi di estrazione')
@@ -259,7 +311,7 @@ def generate(extraction: dict, provider=None, *, title='Corso dal documento', ma
             if voce is None:
                 voce = _genera_blocco(i, chunk, provider, validator, questions_per_check=questions_per_check,
                                       passing_score_check=passing_score_check, passing_score_gate=passing_score_gate,
-                                      fine_capitolo=fine_capitolo[i - 1])
+                                      fine_capitolo=fine_capitolo[i - 1], exam_mode=exam_mode, max_attempts=max_attempts)
                 # Subito, prima del blocco successivo: il blocco pagato sopravvive anche a un processo morto.
                 if ripresa is not None:
                     ripresa.conserva(i, chunk, voce)
@@ -280,8 +332,9 @@ def generate(extraction: dict, provider=None, *, title='Corso dal documento', ma
                                            modules=modules, questions=questions))
     except ValidationError as error:
         raise GenerationError('invalid_course', 'Corso assemblato non valido') from error
+    fonti_copertura = calcola_copertura_fonti([s.model_dump() for s in sources], modules)
     return dict(status='draft', course=course.model_dump(), usage=aggregate_usage(usage_calls), coverage=dict(
         processedChunks=len(chunks), totalChunks=len(chunks), processedCharacters=sum(len(b['text']) for b in blocks),
-        semanticCompleteness='not_verified', chunks=coverage), scarti=scarti, warnings=[
+        semanticCompleteness='not_verified', chunks=coverage, **fonti_copertura), scarti=scarti, warnings=[
             *extraction.get('warnings', []), *([avviso_scarti(len(scarti))] if scarti else []),
             'Bozza da revisionare: il tracciamento del testo non certifica completezza o correttezza didattica.'])

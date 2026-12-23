@@ -7,19 +7,26 @@ docling sul disco l'attivazione non ha effetto e gli avvisi restano (onestà del
 """
 import os
 
+from .docling_adapter import docling_disponibile
+
 # Avviso nativo soppresso quando l'OCR è il predefinito (pagine_non_lette.py, extractors.py).
 AVVISO_NATIVO_IMMAGINI = 'Estrazione nativa: immagini e contenuto visivo non interpretati'
 
 
 def ocr_automatico_attivo() -> bool:
-    """Vero solo se l'operatore lo ha attivato E i modelli docling sono importabili."""
+    """Vero solo se l'operatore lo ha attivato E pacchetto + modelli docling sono presenti."""
     if os.environ.get('OCR_AUTO_DEFAULT', '').strip().lower() not in ('1', 'true', 'yes', 'on'):
         return False
-    try:
-        import docling  # noqa: F401
-        return True
-    except Exception:
-        return False
+    return docling_disponibile()
+
+
+def ocr_capabilities() -> dict[str, bool]:
+    """Capability minime esposte al client senza path, variabili d'ambiente o segreti."""
+    available = docling_disponibile()
+    return {
+        'ocrAvailable': available,
+        'ocrAutoDefault': available and ocr_automatico_attivo(),
+    }
 
 
 def filtra_avvisi_nativi(warnings: list[str]) -> list[str]:

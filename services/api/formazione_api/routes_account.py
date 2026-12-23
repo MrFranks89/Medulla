@@ -33,11 +33,16 @@ def _conta_corsi_reali(root: Path) -> int:
 
 @public_router.get("/auth/config")
 def get_auth_config() -> dict[str, str | bool | None]:
-    """Endpoint pubblico che espone la configurazione client per Supabase Auth."""
+    """Endpoint pubblico che espone la configurazione client e le capability minime."""
+    from .ocr_automatico import ocr_capabilities
+
     auth_on = is_auth_required()
+    caps = ocr_capabilities()
     return {
         "auth_required": auth_on,
         "supabase_url": get_supabase_url() if auth_on else None,
+        "ocrAvailable": caps["ocrAvailable"],
+        "ocrAutoDefault": caps["ocrAutoDefault"],
     }
 
 

@@ -17,6 +17,9 @@ jest.mock('../api/documents', () => ({
   uploadDocument: jest.fn(),
   extractDocument: jest.fn(),
 }));
+jest.mock('../api/documentPreview', () => ({
+  fetchPagePreview: jest.fn(() => Promise.resolve({ uri: 'data:image/png;base64,AA==', revoke: jest.fn() })),
+}));
 
 jest.mock('../api/generation', () => ({
   generationConfig: jest.fn(() =>
@@ -123,9 +126,7 @@ describe('ImportScreen anteprima persistente e navigazione', () => {
       .find((b) => b.props.label === 'Controlla le pagine selezionate');
     expect(previewBtn).toBeDefined();
 
-    await act(async () => {
-      previewBtn?.props.onPress();
-    });
+    await act(async () => { previewBtn?.props.onPress(); await Promise.resolve(); });
 
     // L'anteprima deve essere visibile e mostrare pagina 3 (la prima del range 3..7)
     let images = renderer.root.findAllByType(Image);
@@ -135,40 +136,30 @@ describe('ImportScreen anteprima persistente e navigazione', () => {
     // Clicca "Successiva →" per passare alla pagina 4
     const nextBtn = renderer.root
       .findAllByProps({ accessibilityLabel: 'Pagina successiva' })[0];
-    await act(async () => {
-      nextBtn.props.onPress();
-    });
+    await act(async () => { nextBtn.props.onPress(); await Promise.resolve(); });
 
     images = renderer.root.findAllByType(Image);
     expect(images[0].props.accessibilityLabel).toBe('Anteprima pagina 4');
 
     // MODIFICA DEL RANGE: cambia "Da" a "2" e "A" a "8"
     // L'anteprima NON deve chiudersi!
-    await act(async () => {
-      fromInput?.props.onChangeText('2');
-    });
+    await act(async () => { fromInput?.props.onChangeText('2'); await Promise.resolve(); });
 
     images = renderer.root.findAllByType(Image);
     expect(images.length).toBe(1); // È ancora aperta!
 
-    await act(async () => {
-      toInput?.props.onChangeText('8');
-    });
+    await act(async () => { toInput?.props.onChangeText('8'); await Promise.resolve(); });
 
     images = renderer.root.findAllByType(Image);
     expect(images.length).toBe(1); // È ancora aperta!
 
     // Se l'utente digita temporaneamente una stringa vuota, non collassa
-    await act(async () => {
-      toInput?.props.onChangeText('');
-    });
+    await act(async () => { toInput?.props.onChangeText(''); await Promise.resolve(); });
     images = renderer.root.findAllByType(Image);
     expect(images.length).toBe(1); // Vista non collassata!
 
     // Ripristina valore valido
-    await act(async () => {
-      toInput?.props.onChangeText('6');
-    });
+    await act(async () => { toInput?.props.onChangeText('6'); await Promise.resolve(); });
     images = renderer.root.findAllByType(Image);
     expect(images.length).toBe(1);
 
@@ -210,18 +201,14 @@ describe('ImportScreen anteprima persistente e navigazione', () => {
     const previewBtn = renderer.root
       .findAllByType(Button)
       .find((b) => b.props.label === 'Controlla le pagine selezionate');
-    await act(async () => {
-      previewBtn?.props.onPress();
-    });
+    await act(async () => { previewBtn?.props.onPress(); await Promise.resolve(); });
 
     // Salta direttamente alla pagina 7 cliccando la pillola "Vai a pagina 7"
     const pillPage7 = renderer.root
       .findAllByProps({ accessibilityLabel: 'Vai a pagina 7' })[0];
     expect(pillPage7).toBeDefined();
 
-    await act(async () => {
-      pillPage7.props.onPress();
-    });
+    await act(async () => { pillPage7.props.onPress(); await Promise.resolve(); });
 
     const images = renderer.root.findAllByType(Image);
     expect(images[0].props.accessibilityLabel).toBe('Anteprima pagina 7');

@@ -3,6 +3,8 @@ import { Pressable, Text, View } from 'react-native';
 import {
   descriviValutazione,
   displayOptions,
+  examAttemptSize,
+  selectExamQuestions,
   submitExam,
   valutaTentativo,
   type Progress,
@@ -17,6 +19,7 @@ import { riepilogoUltimoTentativo } from '../state/riepilogo';
 import { completa, risposta } from '../state/risposte';
 import type { CoppieAttive, RisposteInCorso } from '../state/risposte';
 import { presentazione } from '../state/presentazione';
+import { statoPresentazioneEsame } from '../state/examPresentation';
 import { RiepilogoDomanda } from './ExamView';
 import { DomandaEsame } from './DomandaEsame';
 import { Avviso } from './lettore';
@@ -41,6 +44,10 @@ export function SezioneEsame({
   saving,
   onSalva,
   onErrore,
+  onNextModule,
+  nextModuleBlockedReason,
+  courseCompleted = false,
+  onReturnSummary,
 }: {
   course: Course;
   exam: Esame;
@@ -50,6 +57,10 @@ export function SezioneEsame({
   saving: boolean;
   onSalva: (next: Progress) => Promise<boolean>;
   onErrore: (messaggio: string) => void;
+  onNextModule?: () => void;
+  nextModuleBlockedReason?: string | null;
+  courseCompleted?: boolean;
+  onReturnSummary?: () => void;
 }) {
   const C = usePalette(),
     s = useStyles();
@@ -62,14 +73,28 @@ export function SezioneEsame({
     [progress.attempts, exam.id],
   );
   const last = attempts.at(-1);
-  const gatePassed = exam.mode === 'gate' && attempts.some((a) => a.passed);
-  const exhausted = exam.maxAttempts !== null && attempts.length >= exam.maxAttempts;
+  const anyPassed = attempts.some((a) => a.passed);
+  const valutazione = last ? valutaTentativo(last, exam) : null;
+  const { gatePassed, exhausted, canShowNextModule, nextModuleIsPrimary, avvisoTentativi } =
+    statoPresentazioneEsame({
+      mode: exam.mode,
+      maxAttempts: exam.maxAttempts,
+      attemptsCount: attempts.length,
+      anyPassed,
+      lastPassed: Boolean(valutazione?.superato),
+      hasNextModule: Boolean(onNextModule),
+      nextModuleBlockedReason,
+    });
   // Si risponde al primo tentativo, oppure dopo «Nuovo tentativo»; altrimenti si vede il riepilogo.
   const answering = lessonsDone && !gatePassed && !exhausted && (!last || retrying);
-  const valutazione = last ? valutaTentativo(last, exam) : null;
+  const attemptQuestionIds = useMemo(
+    () => selectExamQuestions(course, exam, attempts.length),
+    [course, exam, attempts.length],
+  );
+  const attemptSize = examAttemptSize(exam);
   const righe = useMemo(
     () =>
-      exam.questionIds.map((id) => {
+      attemptQuestionIds.map((id) => {
         const q = course.questions.find((x) => x.id === id)!;
         const opzioni = displayOptions(course, exam.id, attempts.length, id).map((o) => ({
           id: o.id,
@@ -77,7 +102,7 @@ export function SezioneEsame({
         }));
         return { id, q, pres: presentazione(q), opzioni };
       }),
-    [course, exam, attempts.length],
+    [course, exam.id, attemptQuestionIds, attempts.length],
   );
   const riepilogo = useMemo(
     () => (last && !answering ? riepilogoUltimoTentativo(course, exam, attempts) : []),
@@ -110,7 +135,8 @@ export function SezioneEsame({
         {exam.mode === 'gate' ? 'Esame di sbarramento' : 'Test di controllo'}
       </Text>
       <Text style={{ color: C.textDim, fontSize: TESTO.minuscolo, marginTop: 4, marginBottom: 14 }}>
-        Soglia: {exam.passingScore}/{exam.questionIds.length} risposte corrette ·{' '}
+        Soglia: {exam.passingScore}/{attemptSize} risposte corrette
+        {attemptSize < exam.questionIds.length ? ` (pool ${exam.questionIds.length})` : ''} ·{' '}
         {exam.maxAttempts === null
           ? 'tentativi illimitati'
           : `${attempts.length}/${exam.maxAttempts} tentativi usati`}
@@ -195,14 +221,38 @@ export function SezioneEsame({
               }}
             />
           )}
+          {!valutazione.superato && !!nextModuleBlockedReason && (
+            <View style={{ marginTop: 8 }}>
+              <Avviso testo={nextModuleBlockedReason} />
+            </View>
+          )}
+          {canShowNextModule && onNextModule && (
+            <View style={{ marginTop: 8 }}>
+              <Btn
+                label="Modulo successivo"
+                primary={nextModuleIsPrimary}
+                color={C.green}
+                disabled={!ready || saving}
+                onPress={onNextModule}
+              />
+            </View>
+          )}
+          {courseCompleted && onReturnSummary && (
+            <View style={{ marginTop: 8, gap: 8 }}>
+              <Avviso testo="Corso completato: hai superato tutte le lezioni e gli esami richiesti." colore={C.green} />
+              <Btn
+                label="Torna al riepilogo del corso"
+                color={C.indigo}
+                disabled={!ready || saving}
+                onPress={onReturnSummary}
+              />
+            </View>
+          )}
         </>
       )}
-      {exhausted && !gatePassed && (
+      {avvisoTentativi && (
         <View style={{ marginTop: 8 }}>
-          <Avviso
-            testo="Tentativi terminati. Il modulo successivo rimane bloccato. Nel corso dimostrativo puoi azzerare i progressi."
-            errore
-          />
+          <Avviso testo={avvisoTentativi.testo} errore={avvisoTentativi.errore} />
         </View>
       )}
     </Card>

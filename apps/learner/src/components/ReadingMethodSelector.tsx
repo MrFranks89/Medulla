@@ -1,15 +1,20 @@
 import React from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
+import { useAuthConfig } from '../state/AuthConfigContext';
 import { colors } from './ui';
 
 export type ReadingEngine = 'native' | 'docling';
+
+export const OCR_UNAVAILABLE_TEXT =
+  'OCR non disponibile su questo server. Usa il testo nativo oppure riprova quando il servizio OCR sarà attivo.';
 
 interface ReadingMethodSelectorProps {
   engine: ReadingEngine;
   onChange: (engine: ReadingEngine) => void;
   disabled?: boolean;
   hasDigitalText?: boolean;
+  ocrAvailable?: boolean;
 }
 
 export function ReadingMethodSelector({
@@ -17,8 +22,11 @@ export function ReadingMethodSelector({
   onChange,
   disabled = false,
   hasDigitalText,
+  ocrAvailable,
 }: ReadingMethodSelectorProps) {
   const C = usePalette(), { dark } = useTheme();
+  const cfg = useAuthConfig();
+  const isOcrAvailable = ocrAvailable ?? cfg.ocrAvailable;
   const nativeSubtitle =
     hasDigitalText === true
       ? 'Consigliato · Testo digitale già presente (< 2s)'
@@ -26,25 +34,28 @@ export function ReadingMethodSelector({
       ? 'Non consigliato · Nessun testo digitale rilevato nel PDF'
       : 'Veloce · Ideale per PDF digitali, DOCX e TXT';
 
-  const doclingSubtitle =
-    hasDigitalText === true
-      ? 'Sconsigliato / Lento (~10-15s a pagina) · Testo già presente'
-      : hasDigitalText === false
-      ? 'Consigliato per scansioni · Estrae testo da immagini (~10-15s/pag)'
-      : 'Accurato · Consigliato per scansioni e layout complessi';
+  const doclingSubtitle = !isOcrAvailable
+    ? OCR_UNAVAILABLE_TEXT
+    : hasDigitalText === true
+    ? 'Sconsigliato / Lento (~10-15s a pagina) · Testo già presente'
+    : hasDigitalText === false
+    ? 'Consigliato per scansioni · Estrae testo da immagini (~10-15s/pag)'
+    : 'Accurato · Consigliato per scansioni e layout complessi';
 
-  const noteText =
-    hasDigitalText === true
-      ? 'Testo digitale già presente: «Testo nativo» è istantaneo. L’OCR è sconsigliato perché molto più lento.'
-      : hasDigitalText === false
-      ? 'Nessun testo digitale rilevato (probabile scansione): «Docling / OCR» è consigliato. Richiede i modelli configurati sul server.'
-      : 'Docling richiede i modelli configurati sul server. Eventuali pagine senza testo saranno segnalate.';
+  const noteText = !isOcrAvailable
+    ? OCR_UNAVAILABLE_TEXT
+    : hasDigitalText === true
+    ? 'Testo digitale già presente: «Testo nativo» è istantaneo. L’OCR è sconsigliato perché molto più lento.'
+    : hasDigitalText === false
+    ? 'Nessun testo digitale rilevato (probabile scansione): «Docling / OCR» è consigliato.'
+    : 'Eventuali pagine senza testo estraibile saranno segnalate dopo la lettura.';
 
   const options: Array<{
     id: ReadingEngine;
     title: string;
     subtitle: string;
     badge: string;
+    unavailable?: boolean;
   }> = [
     {
       id: 'native',
@@ -56,7 +67,14 @@ export function ReadingMethodSelector({
       id: 'docling',
       title: 'Docling / OCR',
       subtitle: doclingSubtitle,
-      badge: hasDigitalText === false ? 'Consigliato' : hasDigitalText === true ? 'Lento · OCR' : 'Accurato',
+      badge: !isOcrAvailable
+        ? 'Non disponibile'
+        : hasDigitalText === false
+        ? 'Consigliato'
+        : hasDigitalText === true
+        ? 'Lento · OCR'
+        : 'Accurato',
+      unavailable: !isOcrAvailable,
     },
   ];
 
@@ -64,19 +82,20 @@ export function ReadingMethodSelector({
     <View style={selectorStyles.container}>
       <View style={selectorStyles.grid}>
         {options.map((opt) => {
-          const selected = engine === opt.id;
+          const itemDisabled = disabled || Boolean(opt.unavailable);
+          const selected = engine === opt.id && !opt.unavailable;
           return (
             <Pressable
               key={opt.id}
               accessibilityRole="button"
               accessibilityLabel={opt.title}
-              accessibilityState={{ selected, disabled }}
-              disabled={disabled}
+              accessibilityState={{ selected, disabled: itemDisabled }}
+              disabled={itemDisabled}
               onPress={(e: any) => {
                 if (Platform.OS === 'web' && e?.preventDefault) {
                   e.preventDefault();
                 }
-                onChange(opt.id);
+                if (!itemDisabled) onChange(opt.id);
               }}
               style={({ pressed }) => [
                 selectorStyles.card,
@@ -87,8 +106,8 @@ export function ReadingMethodSelector({
                   : dark
                     ? { backgroundColor: C.surface, borderColor: C.border }
                     : selectorStyles.cardUnselected,
-                disabled && selectorStyles.cardDisabled,
-                pressed && !disabled && selectorStyles.cardPressed,
+                itemDisabled && selectorStyles.cardDisabled,
+                pressed && !itemDisabled && selectorStyles.cardPressed,
               ]}
             >
               <View style={selectorStyles.header}>

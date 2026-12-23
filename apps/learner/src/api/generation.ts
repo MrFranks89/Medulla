@@ -78,11 +78,25 @@ export async function generateDraft(
   passingScoreCheck?: number,
   passingScoreGate?: number | null,
   signal?: AbortSignal,
+  examMode?: 'auto' | 'practice' | 'gate',
+  maxAttempts?: number | null,
 ): Promise<Draft> {
   const response = await authedFetch(`/extractions/${id}/generate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(corpoGenerazione(title, acknowledgeWarnings, escluse, ricomincia, questionsPerCheck, passingScoreCheck, passingScoreGate)),
+    body: JSON.stringify(
+      corpoGenerazione(
+        title,
+        acknowledgeWarnings,
+        escluse,
+        ricomincia,
+        questionsPerCheck,
+        passingScoreCheck,
+        passingScoreGate,
+        examMode,
+        maxAttempts,
+      ),
+    ),
     signal,
   });
   const result = await response.json();

@@ -103,3 +103,78 @@ export function ResetPasswordView({
     </View>
   );
 }
+
+export function UpdatePasswordView({
+  dark,
+  C,
+  primaryColor,
+  password,
+  setPassword,
+  passwordConfirm,
+  setPasswordConfirm,
+  loading,
+  onUpdatePassword,
+  onSwitchMode,
+}: AuthViewProps & {
+  password: string;
+  setPassword: (s: string) => void;
+  passwordConfirm: string;
+  setPasswordConfirm: (s: string) => void;
+  loading: boolean;
+  onUpdatePassword: () => void;
+  onSwitchMode: (mode: AuthMode) => void;
+}) {
+  return (
+    <View style={styles.viewSection}>
+      <Text style={[styles.subtitle, dark && { color: C.textMuted }]}>
+        Scegli una nuova password per completare il ripristino del tuo account.
+      </Text>
+      <TextInput
+        style={[
+          styles.input,
+          dark && { backgroundColor: C.surfaceHover, color: C.text, borderColor: C.border },
+        ]}
+        placeholder="Nuova password (min 6 caratteri)"
+        placeholderTextColor={dark ? '#888' : '#aaa'}
+        value={password}
+        onChangeText={setPassword}
+        secureTextEntry
+        accessibilityLabel="Campo nuova password"
+      />
+      <TextInput
+        style={[
+          styles.input,
+          dark && { backgroundColor: C.surfaceHover, color: C.text, borderColor: C.border },
+        ]}
+        placeholder="Conferma nuova password"
+        placeholderTextColor={dark ? '#888' : '#aaa'}
+        value={passwordConfirm}
+        onChangeText={setPasswordConfirm}
+        secureTextEntry
+        accessibilityLabel="Campo conferma nuova password"
+      />
+      <TouchableOpacity
+        style={[styles.primaryBtn, { backgroundColor: primaryColor }]}
+        onPress={onUpdatePassword}
+        disabled={loading}
+        accessibilityRole="button"
+        accessibilityLabel="Salva nuova password"
+      >
+        {loading ? (
+          <ActivityIndicator color="#ffffff" />
+        ) : (
+          <Text style={styles.primaryBtnText}>Salva nuova password</Text>
+        )}
+      </TouchableOpacity>
+      <TouchableOpacity
+        onPress={() => onSwitchMode('login')}
+        style={styles.linkBtn}
+        accessibilityRole="button"
+      >
+        <Text style={[styles.linkBtnText, { color: primaryColor }]}>
+          {ACCOUNT_MICROCOPY['auth.reset.backToLogin']}
+        </Text>
+      </TouchableOpacity>
+    </View>
+  );
+}

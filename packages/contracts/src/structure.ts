@@ -29,6 +29,7 @@ export const CourseStructureSchema = z.object({
       questionIds: z.array(id),
     })).min(1),
     exam: z.object({ id, questionIds: z.array(id).min(1), mode: z.enum(['practice', 'gate']),
+      questionsPerAttempt: z.number().int().min(1).optional(),
       passingScore: z.number().int().min(1), maxAttempts: z.number().int().min(1).nullable(),
     }).nullable(),
   })).min(1),

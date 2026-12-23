@@ -110,3 +110,18 @@ it('selects trascrizione and disables page range for audio uploads', () => {
   expect(state.to).toBe('');
   expect(state.document?.kind).toBe('audio');
 });
+
+it('adjusts check and gate thresholds cleanly when questionsPerCheck changes (Ordine 24 Blocco C)', () => {
+  const state = { ...initialImport, questionsPerCheck: 3 as const, passingScoreCheck: 3, passingScoreGate: 3 };
+  let next = importReducer(state, { type: 'questionsPerCheck', value: 2 });
+  expect(next.passingScoreCheck).toBe(2);
+  expect(next.passingScoreGate).toBe(2);
+
+  next = importReducer(next, { type: 'questionsPerCheck', value: 1 });
+  expect(next.passingScoreCheck).toBe(1);
+  expect(next.passingScoreGate).toBe(1);
+
+  next = importReducer({ ...next, passingScoreGate: null }, { type: 'questionsPerCheck', value: 3 });
+  expect(next.passingScoreCheck).toBe(2);
+  expect(next.passingScoreGate).toBeNull();
+});

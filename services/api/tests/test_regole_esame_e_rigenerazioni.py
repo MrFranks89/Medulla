@@ -51,12 +51,12 @@ def test_e1_bloccante_alla_fine_di_ogni_capitolo():
 
 
 def test_e1_sbarramento_esplicito():
-    """Se lo sbarramento è selezionato esplicitamente, i moduli sono impostati come gate con passingScore."""
+    """Se lo sbarramento è selezionato esplicitamente con soglia valida (>= 60% del pool), i moduli sono gate."""
     ext = extraction()
-    res = generate(ext, FakeProvider(), passing_score_gate=4)
+    res = generate(ext, FakeProvider(), passing_score_gate=5)
     mod = res['course']['modules'][0]
     assert mod['exam']['mode'] == 'gate'
-    assert mod['exam']['passingScore'] >= 4
+    assert mod['exam']['passingScore'] == 5
 
 
 def test_e2_salvataggio_e_contatore_rigenerazioni(tmp_path):

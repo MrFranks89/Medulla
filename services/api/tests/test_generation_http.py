@@ -59,7 +59,21 @@ def test_review_acknowledgement_and_provider_error(client):
             raise GenerationError('provider_error', 'Errore AI controllato')
 
     client.app.state.generation_provider = FailedProvider()
-    doc = upload(client, 'manual.pdf', pdf_bytes())
+    from io import BytesIO
+    from PIL import Image
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen import canvas
+
+    buf = BytesIO()
+    c = canvas.Canvas(buf)
+    c.drawString(72, 720, 'Testo con immagine da verificare.')
+    img = BytesIO()
+    Image.new('RGB', (100, 100), 'gray').save(img, 'PNG')
+    img.seek(0)
+    c.drawImage(ImageReader(img), 72, 500, 100, 100)
+    c.showPage()
+    c.save()
+    doc = upload(client, 'manual.pdf', buf.getvalue())
     extracted = extraction(client, doc, {'mode': 'all'}).json()
     endpoint = f"/extractions/{extracted['id']}/generate"
     assert client.post(endpoint, json={}).json()['detail']['code'] == 'needs_review'

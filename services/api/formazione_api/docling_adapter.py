@@ -1,4 +1,5 @@
 """Optional, offline PDF extraction. Models must be provisioned explicitly."""
+import logging
 import math
 import os
 import re
@@ -7,6 +8,12 @@ from pathlib import Path
 
 from .extractors import SOGLIA_PAGINA_BIANCA, scansioni
 from .pagine_non_lette import avviso_ocr_vuoto, avviso_pagina_bianca, pagine_bianche
+
+logger = logging.getLogger(__name__)
+OCR_UNAVAILABLE_MESSAGE = (
+    'OCR non disponibile su questo server. '
+    'Usa il testo nativo oppure riprova quando il servizio OCR sarà attivo.'
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_DOCLING_PATH = REPO_ROOT / '.cache' / 'docling'
@@ -60,7 +67,8 @@ def _converter(artifacts, pages=1):
         from docling.datamodel.pipeline_options import OcrMode, PdfPipelineOptions, RapidOcrOptions
         from docling.document_converter import DocumentConverter, PdfFormatOption
     except ImportError as error:
-        raise RuntimeError('Docling non installato: installare requirements-ocr.txt.') from error
+        logger.warning('Docling non installato: installare requirements-ocr.txt.')
+        raise RuntimeError(OCR_UNAVAILABLE_MESSAGE) from error
     # Docling 2.138 pipeline_options.artifacts_path and rapid_ocr_model.py:
     # a non-null artifacts directory enforces local weights, without fallback downloads.
     #
@@ -103,13 +111,32 @@ def resolve_artifacts_path():
     configured = os.environ.get('DOCLING_ARTIFACTS_PATH')
     if configured:
         if not Path(configured).is_dir():
-            raise RuntimeError('Configurare DOCLING_ARTIFACTS_PATH con i modelli Docling già scaricati localmente.')
+            logger.warning(
+                'DOCLING_ARTIFACTS_PATH configurato ma directory assente: %s',
+                configured,
+            )
+            raise RuntimeError(OCR_UNAVAILABLE_MESSAGE)
         return Path(configured)
     if DEFAULT_DOCLING_PATH.is_dir():
         return DEFAULT_DOCLING_PATH
     if USER_DOCLING_PATH.is_dir():
         return USER_DOCLING_PATH
-    raise RuntimeError('Configurare DOCLING_ARTIFACTS_PATH con i modelli Docling già scaricati localmente.')
+    logger.warning(
+        'Modelli Docling non trovati: configurare DOCLING_ARTIFACTS_PATH con i modelli locali.',
+    )
+    raise RuntimeError(OCR_UNAVAILABLE_MESSAGE)
+
+
+def docling_disponibile() -> bool:
+    """True solo se il pacchetto docling e i modelli locali sono realmente disponibili."""
+    try:
+        import docling  # noqa: F401
+    except Exception:
+        return False
+    configured = os.environ.get('DOCLING_ARTIFACTS_PATH')
+    if configured:
+        return Path(configured).is_dir()
+    return DEFAULT_DOCLING_PATH.is_dir() or USER_DOCLING_PATH.is_dir()
 
 
 def docling_extract(path, kind, start, end):
@@ -129,7 +156,8 @@ def docling_extract(path, kind, start, end):
         result = converter.convert(DocumentStream(name='source.pdf', stream=BytesIO(path.read_bytes())),
                                    page_range=(start, end), raises_on_error=True)
     except (FileNotFoundError, ImportError) as error:
-        raise RuntimeError('Modelli o dipendenze Docling mancanti: completare il provisioning offline.') from error
+        logger.warning('Modelli o dipendenze Docling mancanti: %s', type(error).__name__)
+        raise RuntimeError(OCR_UNAVAILABLE_MESSAGE) from error
     _require_all_pages(result, start, end, ConversionStatus.SUCCESS)
     blocks, warnings, status = _blocks(result.document, start, end)
     if kind == 'image':

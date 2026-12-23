@@ -8,7 +8,8 @@ import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
 import { Button, Card, Notice, colors, useUiStyles } from '../components/ui';
 import { importReducer, initialImport } from '../state/import';
 import { PagePreviewPanel } from '../components/PagePreviewPanel';
-import { ReadingMethodSelector } from '../components/ReadingMethodSelector';
+import { ReadingMethodSelector, OCR_UNAVAILABLE_TEXT } from '../components/ReadingMethodSelector';
+import { useAuthConfig } from '../state/AuthConfigContext';
 import { ChaptersSelector } from '../components/ChaptersSelector';
 import { PageRangeCard } from '../components/PageRangeCard';
 import { ExtractionProgressCard } from '../components/ExtractionProgressCard';
@@ -34,9 +35,10 @@ export function ImportScreen({
   onNavigateDuels?: () => void;
   onNavigateGiochi?: () => void;
 }) {
-  const C = usePalette(), { dark } = useTheme(), s = useUiStyles();
+  const C = usePalette(), { dark } = useTheme(), s = useUiStyles(), { ocrAvailable } = useAuthConfig();
   const [state, dispatch] = useReducer(importReducer, initialImport);
-  const { document, range, from, to, engine, result, step, includeMap, includeCourse, includeGamify, includeVoice, passingScoreCheck, passingScoreGate } = state;
+  const { document, range, from, to, engine, result, step, includeMap, includeCourse, includeGamify, includeVoice, examMode, questionsPerCheck, passingScoreCheck, passingScoreGate, maxAttempts } = state;
+  const ocrBlocked = !ocrAvailable && (document?.kind === 'image' || engine === 'docling');
   const [utente, setUtente] = useState<UtenteVista | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [showPreview, setShowPreview] = useState(false);
   const [activePageIndex, setActivePageIndex] = useState(0), [lastValidPages, setLastValidPages] = useState<number[]>([]);
@@ -208,13 +210,16 @@ export function ImportScreen({
         <StudyConfigCard
           includeMap={includeMap} includeCourse={includeCourse}
           includeGamify={includeGamify} includeVoice={includeVoice}
+          examMode={examMode} questionsPerCheck={questionsPerCheck} maxAttempts={maxAttempts}
           passingScoreCheck={passingScoreCheck} passingScoreGate={passingScoreGate}
           onToggleMap={() => dispatch({ type: 'toggleMap' })}
           onToggleCourse={() => dispatch({ type: 'toggleCourse' })}
           onToggleGamify={() => dispatch({ type: 'toggleGamify' })}
           onToggleVoice={() => dispatch({ type: 'toggleVoice' })}
+          onChangeExamMode={(v) => dispatch({ type: 'examMode', value: v })}
           onChangePassingScoreCheck={(v) => dispatch({ type: 'passingScoreCheck', value: v })}
           onChangePassingScoreGate={(v) => dispatch({ type: 'passingScoreGate', value: v })}
+          onChangeMaxAttempts={(v) => dispatch({ type: 'maxAttempts', value: v })}
           onNext={() => dispatch({ type: 'step', value: result ? 'study' : 'material' })}
           defaultExpanded={false}
         />
@@ -262,7 +267,7 @@ export function ImportScreen({
               </Text>
               <Text style={s.muted}>
                 {document.kind === 'image'
-                  ? 'La foto verrà letta con riconoscimento ottico del testo (OCR).'
+                  ? ocrAvailable ? 'La foto verrà letta con riconoscimento ottico del testo (OCR).' : OCR_UNAVAILABLE_TEXT
                   : document.kind === 'audio'
                     ? 'Verrà trascritto automaticamente con riconoscimento vocale. Controlla il testo prima di generare: nomi propri e numeri possono essere imprecisi.'
                     : 'Scegli se analizzare l’intero documento o un intervallo di pagine.'}
@@ -348,18 +353,9 @@ export function ImportScreen({
               )}
 
               <View style={s.row}>
-                <Button
-                  label={busy ? 'Lettura in corso…' : 'Estrai il contenuto'}
-                  disabled={busy}
-                  onPress={extract}
-                />
+                <Button label={busy ? 'Lettura in corso…' : 'Estrai il contenuto'} disabled={busy || ocrBlocked} onPress={extract} />
                 {result && (
-                  <Button
-                    label="Torna all'esperienza di studio →"
-                    secondary
-                    disabled={busy}
-                    onPress={() => dispatch({ type: 'step', value: 'study' })}
-                  />
+                  <Button label="Torna all'esperienza di studio →" secondary disabled={busy} onPress={() => dispatch({ type: 'step', value: 'study' })} />
                 )}
               </View>
               {busy && (
@@ -383,7 +379,9 @@ export function ImportScreen({
           extraction={result} documentName={document?.name}
           includeMap={includeMap} includeCourse={includeCourse}
           includeGamify={includeGamify} includeVoice={includeVoice}
+          examMode={examMode} questionsPerCheck={questionsPerCheck} maxAttempts={maxAttempts}
           passingScoreCheck={passingScoreCheck} passingScoreGate={passingScoreGate}
+          onChangeQuestionsPerCheck={(v) => dispatch({ type: 'questionsPerCheck', value: v })}
           excludedPages={excludedPages} onTogglePage={togglePageExclusion}
           onExcludedPagesChange={setExcludedPages} onDraft={onDraft} onStartPractice={onStartPractice}
           onBackToMaterial={() => dispatch({ type: 'step', value: 'material' })}

@@ -43,7 +43,8 @@ public_router = APIRouter()
 
 @public_router.get('/health')
 def health():
-    return {'status': 'ok', 'mode': 'local-single-operator'}
+    from .ocr_automatico import ocr_capabilities
+    return {'status': 'ok', 'mode': 'local-single-operator', **ocr_capabilities()}
 
 
 @router.post('/documents', status_code=201)

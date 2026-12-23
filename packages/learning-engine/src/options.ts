@@ -28,3 +28,50 @@ export function displayOptions(course: Course, examId: string, attempt: number, 
   if (question.kind === 'truefalse') return [...question.options];
   return seededOrder(question.options, `${course.id}:${course.version}:${examId}:${attempt}:${questionId}`);
 }
+
+type ExamLike = { id: string; questionIds: string[]; questionsPerAttempt?: number };
+
+/** Numero effettivo di domande somministrate per tentativo (default legacy: intero pool). */
+export function examAttemptSize(exam: Pick<ExamLike, 'questionIds' | 'questionsPerAttempt'>): number {
+  const pool = exam.questionIds.length;
+  if (exam.questionsPerAttempt === undefined) return pool;
+  return Math.max(1, Math.min(pool, exam.questionsPerAttempt));
+}
+
+/**
+ * Selezione deterministica e senza ripetizioni premature del sottoinsieme di domande per un tentativo.
+ * - Stabile a parità di `(course.id, course.version, exam.id, attemptIndex)` (refresh / riepilogo).
+ * - Esaurisce tutte le domande non ancora viste prima di ripetere.
+ * - Se `pool.length === size`, ruota l'ordine fra tentativi consecutivi senza promettere inedite.
+ * - Per i corsi legacy (senza `questionsPerAttempt`), restituisce l'intero `exam.questionIds` nell'ordine originale.
+ */
+export function selectExamQuestions(
+  course: Pick<Course, 'id' | 'version'>,
+  exam: ExamLike,
+  attemptIndex: number,
+): string[] {
+  const pool = exam.questionIds;
+  const n = pool.length;
+  if (exam.questionsPerAttempt === undefined) {
+    return [...pool];
+  }
+  const size = examAttemptSize(exam);
+  if (n <= 1) return [...pool];
+  if (size === n) {
+    const shift = ((attemptIndex % n) + n) % n;
+    return shift === 0 ? [...pool] : [...pool.slice(shift), ...pool.slice(0, shift)];
+  }
+  const cycleIndex = Math.floor((attemptIndex * size) / n);
+  const start = (attemptIndex * size) % n;
+  const permFor = (cycle: number) =>
+    seededOrder(pool, `${course.id}:${course.version}:${exam.id}:pool:${cycle}`);
+  const current = permFor(cycleIndex);
+  if (start + size <= n) {
+    return current.slice(start, start + size);
+  }
+  const head = current.slice(start);
+  const needed = size - head.length;
+  const headSet = new Set(head);
+  const next = permFor(cycleIndex + 1).filter((id) => !headSet.has(id));
+  return [...head, ...next.slice(0, needed)];
+}

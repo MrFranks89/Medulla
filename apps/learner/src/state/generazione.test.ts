@@ -204,3 +204,30 @@ it('restart is sent only when asked, the resume body is the same as the first re
   });
   expect(corpoGenerazione('Corso', false, [3], false)).toEqual(corpoGenerazione('Corso', false, [3]));
 });
+
+it('serializza examMode e maxAttempts e valida valori non validi (Blocco D1)', () => {
+  expect(corpoGenerazione('Corso', true, [], false, 2, 2, null, 'practice', 3)).toEqual({
+    title: 'Corso',
+    acknowledgeWarnings: true,
+    excludePages: [],
+    questionsPerCheck: 2,
+    examMode: 'practice',
+    passingScoreCheck: 2,
+    maxAttempts: 3,
+  });
+  expect(corpoGenerazione('Corso', true, [], false, 3, 2, 3, 'gate', null)).toEqual({
+    title: 'Corso',
+    acknowledgeWarnings: true,
+    excludePages: [],
+    questionsPerCheck: 3,
+    examMode: 'gate',
+    passingScoreCheck: 2,
+    passingScoreGate: 3,
+  });
+  // Rifiuta soglia sotto il minimo (1 su 2 -> minimo 2) e soglia > questionsPerCheck (senza clamp silenzioso)
+  expect(() => corpoGenerazione('Corso', true, [], false, 2, 1, null, 'auto', null)).toThrow(/soglia minima/i);
+  expect(() => corpoGenerazione('Corso', true, [], false, 2, 3, null, 'auto', null)).toThrow(/superare/i);
+  expect(() => corpoGenerazione('Corso', true, [], false, 2, 2, 1, 'gate', null)).toThrow(/soglia minima/i);
+  expect(() => corpoGenerazione('Corso', true, [], false, 2, 2, 3, 'gate', null)).toThrow(/superare/i);
+  expect(() => corpoGenerazione('Corso', true, [], false, 2, 2, null, 'practice', 0)).toThrow();
+});

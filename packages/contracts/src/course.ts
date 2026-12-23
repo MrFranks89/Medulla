@@ -52,8 +52,13 @@ function controlliCorso(course: Course, ctx: RefinementCtx, conQualita: boolean)
     }
     if (module.exam) {
       unique(module.exam.questionIds, `exam question reference ${module.exam.id}`);
-      if (module.exam.passingScore > module.exam.questionIds.length) error(`Passing score exceeds exam size ${module.exam.id}`);
-      const sottoMinimo = erroreSogliaMinima(module.exam.passingScore, module.exam.questionIds.length);
+      const qpa = module.exam.questionsPerAttempt;
+      if (qpa !== undefined && qpa > module.exam.questionIds.length) {
+        error(`Questions per attempt exceeds pool size ${module.exam.id}`);
+      }
+      const attemptSize = qpa ?? module.exam.questionIds.length;
+      if (module.exam.passingScore > attemptSize) error(`Passing score exceeds exam size ${module.exam.id}`);
+      const sottoMinimo = erroreSogliaMinima(module.exam.passingScore, attemptSize);
       if (sottoMinimo) error(sottoMinimo);
       for (const id of module.exam.questionIds) {
         if (questions.get(id)?.moduleId !== module.id) error(`Invalid exam question ${id}`);

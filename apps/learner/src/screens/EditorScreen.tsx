@@ -6,7 +6,6 @@ import {
   editorReducer,
   erroriDomande,
   erroriSoglia,
-  strictPositive,
 } from '../state/editor';
 import {
   bozzaBloccata,
@@ -17,17 +16,20 @@ import {
 } from '../state/bozza';
 import { DomandaEditor } from '../components/DomandaEditor';
 import { EditorTabs, type TabItem } from '../components/EditorTabs';
+import { ExamRulesSummary } from '../components/ExamRulesSummary';
 import { Button, Card, Notice, useUiStyles } from '../components/ui';
 
 export function EditorScreen({
   draft,
   onChange,
   onPreview,
+  onPublished,
   initialTab,
 }: {
   draft: Draft;
   onChange: (draft: Draft) => void;
   onPreview: () => void;
+  onPublished?: (draft: Draft) => void;
   initialTab?: string;
 }) {
   const styles = useUiStyles();
@@ -133,14 +135,19 @@ export function EditorScreen({
     dispatch({ type: 'start' });
     try {
       const richiesta = richiestaPubblicazione(draft, reviewed);
-      onChange(await draftRequest(richiesta.path, richiesta.method, richiesta.body));
+      const publishedDraft = await draftRequest(richiesta.path, richiesta.method, richiesta.body);
+      if (!mountedRef.current) return;
+      onChange(publishedDraft);
+      if (onPublished) onPublished(publishedDraft);
+      else onPreview();
     } catch (e) {
+      if (!mountedRef.current) return;
       dispatch({
         type: 'error',
         message: messaggioErrore(e, 'Pubblicazione non riuscita.'),
       });
     } finally {
-      dispatch({ type: 'end' });
+      if (mountedRef.current) dispatch({ type: 'end' });
     }
   }
 
@@ -199,53 +206,13 @@ export function EditorScreen({
               </View>
             ))}
             {module.exam && (
-              <View style={{ gap: 12 }}>
-                <Text style={styles.subtitle}>Regole esame</Text>
-                <View style={styles.row}>
-                  <Button
-                    label="Controllo"
-                    secondary={module.exam.mode !== 'practice'}
-                    disabled={busy || published}
-                    onPress={() => change(['modules', mi, 'exam', 'mode'], 'practice')}
-                  />
-                  <Button
-                    label="Sbarramento"
-                    secondary={module.exam.mode !== 'gate'}
-                    disabled={busy || published}
-                    onPress={() => change(['modules', mi, 'exam', 'mode'], 'gate')}
-                  />
-                </View>
-                <Text style={styles.muted}>
-                  Risposte corrette richieste (su {module.exam.questionIds.length})
-                </Text>
-                <TextInput
-                  accessibilityLabel={`Soglia modulo ${mi + 1}`}
-                  editable={!busy && !published}
-                  style={styles.input}
-                  keyboardType="number-pad"
-                  defaultValue={String(module.exam.passingScore)}
-                  onChangeText={(text) =>
-                    change(['modules', mi, 'exam', 'passingScore'], strictPositive(text))
-                  }
-                />
-                {!!soglie[mi] && <Notice error text={soglie[mi]} />}
-                <Text style={styles.muted}>Tentativi massimi · vuoto = illimitati</Text>
-                <TextInput
-                  accessibilityLabel={`Tentativi modulo ${mi + 1}`}
-                  editable={!busy && !published}
-                  style={styles.input}
-                  keyboardType="number-pad"
-                  defaultValue={
-                    module.exam.maxAttempts === null ? '' : String(module.exam.maxAttempts)
-                  }
-                  onChangeText={(text) =>
-                    change(
-                      ['modules', mi, 'exam', 'maxAttempts'],
-                      text === '' ? null : strictPositive(text),
-                    )
-                  }
-                />
-              </View>
+              <ExamRulesSummary
+                moduleIndex={mi}
+                exam={module.exam}
+                sogliaErrore={soglie[mi]}
+                disabled={busy || published}
+                onChange={change}
+              />
             )}
           </Card>
         </View>
@@ -280,18 +247,31 @@ export function EditorScreen({
               alignItems: 'center',
               paddingVertical: 8,
               paddingHorizontal: 12,
-              backgroundColor: dirty ? '#fef3c7' : '#ecfdf5',
+              backgroundColor:
+                error || bloccata ? '#fef2f2' : busy || dirty ? '#fef3c7' : '#ecfdf5',
               borderRadius: 8,
             }}
           >
-            <Text style={{ fontSize: 13, fontWeight: '600', color: dirty ? '#92400e' : '#065f46' }}>
-              {busy ? 'Salvataggio…' : dirty ? 'Salvataggio in corso…' : '✓ Salvato'}
+            <Text
+              style={{
+                fontSize: 13,
+                fontWeight: '600',
+                color: error || bloccata ? '#991b1b' : busy || dirty ? '#92400e' : '#065f46',
+              }}
+            >
+              {busy
+                ? 'Salvataggio in corso…'
+                : error || bloccata
+                  ? 'Salvataggio non riuscito'
+                  : dirty
+                    ? 'Modifiche non salvate'
+                    : '✓ Salvato'}
             </Text>
           </View>
           <Button
-            label="Apri anteprima corso"
+            label={published ? 'Apri corso' : 'Anteprima corso'}
             secondary
-            disabled={busy || bloccata}
+            disabled={busy || dirty || bloccata || !!error}
             onPress={onPreview}
           />
         </View>

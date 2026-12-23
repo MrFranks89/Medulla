@@ -22,6 +22,7 @@ import { ErroreGenerazione, type BlocchiSalvati } from '../api/errors';
 import { eInterruzione, useOperazioneInterrompibile } from './operazioni/OperazioneInterrompibile';
 import { SelettoreDomandeVerifica } from './generation/SelettoreDomandeVerifica';
 import {
+  erroreRegoleVerifica,
   etichettaGenerazione,
   messaggioConfigurazione,
   statoRipresa,
@@ -50,16 +51,24 @@ export function GenerationPanel({
   onDraft,
   excludedPages,
   onExcludedPagesChange,
+  examMode,
+  questionsPerCheck: controlledQuestionsPerCheck,
   passingScoreCheck,
   passingScoreGate,
+  maxAttempts,
+  onChangeQuestionsPerCheck,
   defaultTitle,
 }: {
   extraction: Extraction;
   onDraft: (draft: Draft) => void;
   excludedPages?: number[];
   onExcludedPagesChange?: (pages: number[]) => void;
+  examMode?: 'auto' | 'practice' | 'gate';
+  questionsPerCheck?: 1 | 2 | 3;
   passingScoreCheck?: number;
   passingScoreGate?: number | null;
+  maxAttempts?: number | null;
+  onChangeQuestionsPerCheck?: (val: 1 | 2 | 3) => void;
   defaultTitle?: string | null;
 }) {
   const C = usePalette(), { dark } = useTheme(), s = useUiStyles();
@@ -68,7 +77,17 @@ export function GenerationPanel({
   const [title, setTitle] = useState(() => titoloDaNomeFile(defaultTitle));
   const [ack, setAck] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [questionsPerCheck, setQuestionsPerCheck] = useState<1 | 2 | 3>(2);
+  const [internalQpc, setInternalQpc] = useState<1 | 2 | 3>(2);
+  const questionsPerCheck = controlledQuestionsPerCheck ?? internalQpc;
+  const setQuestionsPerCheck = (v: 1 | 2 | 3) => {
+    if (onChangeQuestionsPerCheck) onChangeQuestionsPerCheck(v);
+    else setInternalQpc(v);
+  };
+  const erroreSoglie = erroreRegoleVerifica(
+    questionsPerCheck,
+    examMode === 'gate' ? undefined : passingScoreCheck,
+    examMode === 'practice' ? undefined : passingScoreGate,
+  );
   const [estimate, setEstimate] = useState<GenerationEstimate | null>(null);
   const [internalEscluse, setInternalEscluse] = useState<number[]>([]);
   // Token davvero spesi dall'ultima generazione riuscita (contatore del pannello di sviluppo).
@@ -150,7 +169,19 @@ export function GenerationPanel({
         setFallita(null);
         setConflittoServer(false);
         try {
-          const draft = await generateDraft(extraction.id, title, ack, escluseRef.current, ricomincia, questionsPerCheck, passingScoreCheck, passingScoreGate, segnale);
+          const draft = await generateDraft(
+            extraction.id,
+            title,
+            ack,
+            escluseRef.current,
+            ricomincia,
+            questionsPerCheck,
+            passingScoreCheck,
+            passingScoreGate,
+            segnale,
+            examMode,
+            maxAttempts,
+          );
           if (alive.current) {
             setSpesi(draft.usage ?? null);
             onDraft(draft);
@@ -187,6 +218,7 @@ export function GenerationPanel({
     extraction.blocks.length === 0 ||
     !config?.configured ||
     preventivo.bloccante ||
+    !!erroreSoglie ||
     !title.trim() ||
     (extraction.status === 'needs_review' && !ack);
 
@@ -256,6 +288,7 @@ export function GenerationPanel({
       {!!ripresa && <Notice text={testoRipresa(ripresa)} />}
 
       <SelettoreDomandeVerifica value={questionsPerCheck} onChange={setQuestionsPerCheck} disabled={busy} />
+      {!!erroreSoglie && <Notice text={erroreSoglie} error />}
 
       {conflittoServer && (
         <>

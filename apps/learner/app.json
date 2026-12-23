@@ -75,7 +75,9 @@
     },
     "web": {
       "bundler": "metro",
-      "output": "single"
+      "output": "single",
+      "favicon": "./assets/icon.png",
+      "lang": "it"
     },
     "experiments": {
       "baseUrl": "/provasito/formazione/medulla/app"

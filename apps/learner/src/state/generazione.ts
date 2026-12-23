@@ -1,3 +1,4 @@
+import { erroreSogliaMinima, sogliaMinima } from '@formazione/contracts';
 import type { GenerationConfig, GenerationEstimate } from '../api/generation';
 import type { BlocchiSalvati } from '../api/errors';
 
@@ -80,6 +81,37 @@ export function percorsoPreventivo(id: string, escluse: number[]): string {
   return `/extractions/${id}/generation-estimate${query ? `?${query}` : ''}`;
 }
 
+export type ExamRulesPayload = {
+  examMode?: 'auto' | 'practice' | 'gate';
+  passingScoreCheck?: number;
+  passingScoreGate?: number | null;
+  maxAttempts?: number | null;
+};
+
+/** Valida coerenza delle soglie rispetto a `questionsPerCheck` (minimo 60%, massimo N). */
+export function erroreRegoleVerifica(
+  questionsPerCheck: number,
+  passingScoreCheck?: number,
+  passingScoreGate?: number | null,
+): string | null {
+  const min = sogliaMinima(questionsPerCheck);
+  if (passingScoreCheck !== undefined) {
+    if (!Number.isInteger(passingScoreCheck) || passingScoreCheck > questionsPerCheck) {
+      return `Test di controllo: la soglia (${passingScoreCheck}) non può superare le domande per verifica (${questionsPerCheck}).`;
+    }
+    const err = erroreSogliaMinima(passingScoreCheck, questionsPerCheck);
+    if (err) return `Test di controllo: ${err} (scegli tra ${min} e ${questionsPerCheck}).`;
+  }
+  if (passingScoreGate !== undefined && passingScoreGate !== null) {
+    if (!Number.isInteger(passingScoreGate) || passingScoreGate > questionsPerCheck) {
+      return `Esame di sbarramento: la soglia (${passingScoreGate}) non può superare le domande per verifica (${questionsPerCheck}).`;
+    }
+    const err = erroreSogliaMinima(passingScoreGate, questionsPerCheck);
+    if (err) return `Esame di sbarramento: ${err} (scegli tra ${min} e ${questionsPerCheck}).`;
+  }
+  return null;
+}
+
 /** Corpo di POST /extractions/{id}/generate. Titolo e `acknowledgeWarnings` non entrano nell'impronta
  * dei blocchi salvati (ripresa_generazione.py), le pagine escluse sì: riprovando con lo stesso corpo si
  * riparte dal primo blocco mancante. `restart` solo quando si ricomincia da capo. */
@@ -91,14 +123,29 @@ export function corpoGenerazione(
   questionsPerCheck = 2,
   passingScoreCheck?: number,
   passingScoreGate?: number | null,
+  examMode?: 'auto' | 'practice' | 'gate',
+  maxAttempts?: number | null,
 ) {
+  if (
+    maxAttempts !== undefined &&
+    maxAttempts !== null &&
+    (!Number.isInteger(maxAttempts) || maxAttempts < 1)
+  ) {
+    throw new Error('I tentativi massimi devono essere un numero intero positivo oppure vuoti.');
+  }
+  const errSoglia = erroreRegoleVerifica(questionsPerCheck, passingScoreCheck, passingScoreGate);
+  if (errSoglia) {
+    throw new Error(errSoglia);
+  }
   return {
     title,
     acknowledgeWarnings,
     excludePages: escluse,
     questionsPerCheck,
-    ...(passingScoreCheck ? { passingScoreCheck } : {}),
+    ...(examMode && examMode !== 'auto' ? { examMode } : {}),
+    ...(passingScoreCheck !== undefined ? { passingScoreCheck } : {}),
     ...(passingScoreGate !== undefined && passingScoreGate !== null ? { passingScoreGate } : {}),
+    ...(maxAttempts !== undefined && maxAttempts !== null ? { maxAttempts } : {}),
     ...(ricomincia ? { restart: true } : {}),
   };
 }

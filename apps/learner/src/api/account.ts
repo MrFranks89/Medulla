@@ -7,6 +7,7 @@ import {
 } from '@formazione/contracts';
 import { apiUrl } from './documents';
 import { apiErrorMessage } from './errors';
+import { buildAuthRedirectUrl } from './accountRecovery';
 
 const TOKEN_KEY = '@civis_auth_token';
 const REFRESH_TOKEN_KEY = '@civis_refresh_token';
@@ -284,13 +285,9 @@ export async function signUpWithEmail(
   refresh_token?: string;
 }> {
   const { url, anonKey } = requireSupabaseConfig();
-  // Il link di conferma email deve riportare l'utente sulla stessa pagina da cui
-  // si è registrato (versione di prova o finale), non sulla Site URL di progetto.
-  const emailRedirectTo =
-    typeof window !== 'undefined' && window.location
-      ? `${window.location.origin}${window.location.pathname}`
-      : undefined;
-  const r = await fetch(`${url}/auth/v1/signup`, {
+  // Il link di conferma email usa redirect_to nella query REST Supabase (/auth/v1/signup?redirect_to=...),
+  // preservando origine e sottopercorso correnti senza options.email_redirect_to nel body.
+  const r = await fetch(buildAuthRedirectUrl(url, '/auth/v1/signup'), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -303,7 +300,6 @@ export async function signUpWithEmail(
         nome_visualizzato: options?.nome_visualizzato || undefined,
         referral_code: options?.referral_code || undefined,
       },
-      options: emailRedirectTo ? { email_redirect_to: emailRedirectTo } : undefined,
     }),
   });
   const data = await r.json();

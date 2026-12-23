@@ -31,6 +31,7 @@ import { useStartupAuth } from './state/useStartupAuth';
 import { AuthConfigProvider } from './state/AuthConfigContext';
 import { AuthScreen } from './screens/AuthScreen';
 import { ServerUnreachableView } from './components/ServerUnreachableView';
+import { StartupLoadingView } from './components/StartupLoadingView';
 
 export default function App() {
   return (
@@ -59,10 +60,23 @@ export function Shell() {
     [draftId, setDraftId] = useState(''),
     [loading, setLoading] = useState(false),
     [primoAvvio, setPrimoAvvio] = useState(false);
-  const { authChecked, authRequired, authError, token, setToken, retry } = useStartupAuth();
+  const {
+    authChecked,
+    authSlow,
+    authRequired,
+    ocrAvailable,
+    ocrAutoDefault,
+    authError,
+    token,
+    recoveryPending,
+    callbackError,
+    setToken,
+    completeRecovery,
+    retry,
+  } = useStartupAuth();
   // Senza fornitore configurato la prima schermata è Impostazioni (state/impostazioni.ts).
   useEffect(() => {
-    if (!authChecked || authError || (authRequired && !token)) return;
+    if (!authChecked || authError || recoveryPending || (authRequired && !token)) return;
     let vivo = true;
     leggiImpostazioni()
       .then((stato) => {
@@ -77,7 +91,7 @@ export function Shell() {
     return () => {
       vivo = false;
     };
-  }, [authChecked, authError, authRequired, token]);
+  }, [authChecked, authError, authRequired, recoveryPending, token]);
   async function importCourse() {
     try {
       const picked = await Picker.getDocumentAsync({
@@ -143,15 +157,30 @@ export function Shell() {
     padding: width < 600 ? 12 : 24,
     gap: 28,
   } as const;
-  if (!authChecked) return null;
-  if (authError) {
-    return <ServerUnreachableView onRetry={retry} />;
-  }
-  if (authRequired && !token) {
+  if (!authChecked) {
     return (
       <>
         <StatusBar style={dark ? 'light' : 'dark'} />
-        <AuthScreen onAuthSuccess={() => getAuthToken().then(setToken)} />
+        <StartupLoadingView slow={authSlow} />
+      </>
+    );
+  }
+  if (authError) {
+    return <ServerUnreachableView onRetry={retry} />;
+  }
+  if (recoveryPending || (authRequired && !token)) {
+    return (
+      <>
+        <StatusBar style={dark ? 'light' : 'dark'} />
+        <AuthScreen
+          key={recoveryPending ? 'recovery' : callbackError ? 'cb-err' : 'default'}
+          initialMode={recoveryPending ? 'update_password' : callbackError ? 'login' : 'welcome'}
+          initialError={callbackError}
+          onAuthSuccess={() => {
+            completeRecovery();
+            getAuthToken().then(setToken);
+          }}
+        />
       </>
     );
   }
@@ -159,7 +188,11 @@ export function Shell() {
   // Importazione ed editor restano montati (nascosti) quando non attivi:
   // il documento estratto, le modifiche e la posizione di scroll non si perdono.
   return (
-    <AuthConfigProvider authRequired={authRequired}>
+    <AuthConfigProvider
+      authRequired={authRequired}
+      ocrAvailable={ocrAvailable}
+      ocrAutoDefault={ocrAutoDefault}
+    >
       <StatusBar style={dark ? 'light' : 'dark'} />
       <Guscio sfondo={C.bg} testata={testata}>
         <Pannello attivo={screen === 'import'} persistente piede={piede}>
@@ -199,7 +232,10 @@ export function Shell() {
               <EditorScreen
                 key={draft.id}
                 draft={draft}
-                onChange={(draft) => dispatch({ type: 'draft', draft })}
+                onChange={(nextDraft) => dispatch({ type: 'draft', draft: nextDraft })}
+                onPublished={(publishedDraft) =>
+                  dispatch({ type: 'openCourse', draft: publishedDraft })
+                }
                 onPreview={() => dispatch({ type: 'screen', screen: 'course' })}
               />
             </View>

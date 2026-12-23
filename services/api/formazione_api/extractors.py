@@ -83,6 +83,20 @@ def _inchiostro(page):
     return sum(centro.histogram()[:SOGLIA_GRIGIO]) / (centro.width * centro.height)
 
 
+def _has_visual_content(page) -> bool:
+    """True se la pagina contiene immagini raster (anche in Form XObject), ombreggiature o figure
+    vettoriali (path). In caso di errore di ispezione restituisce True (fallback prudente)."""
+    try:
+        visual_types = (
+            pdfium_c.FPDF_PAGEOBJ_IMAGE,
+            pdfium_c.FPDF_PAGEOBJ_SHADING,
+            pdfium_c.FPDF_PAGEOBJ_PATH,
+        )
+        return any(True for _ in page.get_objects(filter=visual_types))
+    except Exception:
+        return True
+
+
 def _image_coverage(page):
     """Frazione della pagina coperta da immagini con risoluzione da testo (somma delle aree, max 1)."""
     left, bottom, right, top = page.get_bbox()
@@ -165,18 +179,25 @@ def native_extract(path, kind, start, end, *, pages=None):
     if kind == 'pdf':
         reader = PdfReader(path)
         rendered = pdfium.PdfDocument(str(path))
+        has_visual_content = False
         try:
             page_iter = pages if pages is not None else range(start, end + 1)
             for page in page_iter:
                 text = reader.pages[page - 1].extract_text() or ''
                 add(text, page, f'Pagina {page}')
-                if len(text.strip()) >= SCAN_MAX_CHARS:
-                    continue
-                # Anche la pagina senza nessun testo nativo passa da qui, come in scansioni(): con
-                # il solo avviso generico, che non blocca, una scansione senza intestazione in un PDF
-                # misto usciva dal corso in silenzio (test_scansioni_senza_testo.py).
                 selected = rendered[page - 1]
                 try:
+                    if not has_visual_content:
+                        try:
+                            if _has_visual_content(selected):
+                                has_visual_content = True
+                        except Exception:
+                            has_visual_content = True
+                    if len(text.strip()) >= SCAN_MAX_CHARS:
+                        continue
+                    # Anche la pagina senza nessun testo nativo passa da qui, come in scansioni(): con
+                    # il solo avviso generico, che non blocca, una scansione senza intestazione in un PDF
+                    # misto usciva dal corso in silenzio (test_scansioni_senza_testo.py).
                     if _image_coverage(selected) >= SCAN_MIN_COVERAGE:
                         bianca = _inchiostro(selected) < SOGLIA_PAGINA_BIANCA
                         warnings.append(avviso_pagina_bianca(page) if bianca else avviso_scansione(page))
@@ -191,7 +212,8 @@ def native_extract(path, kind, start, end, *, pages=None):
                     selected.close()
         finally:
             rendered.close()
-        warnings.append('Estrazione nativa: immagini e contenuto visivo non interpretati; verificare tabelle e figure.')
+        if has_visual_content:
+            warnings.append('Estrazione nativa: immagini e contenuto visivo non interpretati; verificare tabelle e figure.')
     elif kind == 'docx':
         document = Document(path)
         # iter_inner_content preserves paragraph/table order in python-docx.

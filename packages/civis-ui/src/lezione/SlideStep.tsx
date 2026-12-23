@@ -18,7 +18,15 @@ import { chiaviDefiniteIn, nuovoBudgetBlocco } from '../glossarioTesto';
 // (mai nell'heading, regola 4: se l'heading definisce il termine, non si
 // sottolinea qui). Il blocco è QUESTA slide: budget e chiaviEscluse si
 // ricalcolano solo quando cambia lo step (useMemo), non a ogni render.
-export function SlideStep({ step, onNext, moduleColor, onTesti, lezioneId }: any) {
+export function SlideStep({
+  step,
+  onNext,
+  moduleColor,
+  onTesti,
+  lezioneId,
+  nextLabel = 'Continua →',
+  nextDisabled = false,
+}: any) {
   const s = useStyles();
 
   const col = step.color || moduleColor;
@@ -47,7 +55,7 @@ export function SlideStep({ step, onNext, moduleColor, onTesti, lezioneId }: any
       <View style={[s.highlight, { borderLeftColor: col, backgroundColor: col + '14' }]}>
         <EmojiText style={s.highlightText} glossario={glossario}>{step.highlight}</EmojiText>
       </View>
-      <Btn onPress={onNext} label="Continua →" primary color={col} />
+      <Btn onPress={onNext} label={nextLabel} disabled={nextDisabled} primary color={col} />
     </View>
   );
 }

@@ -1,6 +1,7 @@
 export * from './types';
 export * from './microcopy';
 export * from './ProDuelGuardCard';
+export * from './ProInfoModal';
 export * from './DuelsHubCard';
 export * from './CreateDuelModal';
 export * from './DuelInvitePreviewModal';

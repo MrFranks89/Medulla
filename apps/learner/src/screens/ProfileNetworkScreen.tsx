@@ -1,21 +1,15 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import {
-  StyleSheet,
-  Text,
-  View,
-  TouchableOpacity,
-  ScrollView,
-  ActivityIndicator,
-} from 'react-native';
+import { Text, View, TouchableOpacity, ScrollView, ActivityIndicator } from 'react-native';
 import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
 import { type UtenteVista, type ReferralStato, type DuelloVista } from '@formazione/contracts';
-import { deleteAccount, getMe, patchMe, signOut } from '../api/account';
+import { deleteAccount, getAuthToken, getMe, patchMe, signOut } from '../api/account';
 import { getReferralMe } from '../api/referral';
 import { getDuels } from '../api/duels';
 import { ProfileCard, AuthModal } from '../components/account';
 import { ReferralCard, RedeemCodeModal } from '../components/referral';
 import {
   ProDuelGuardCard,
+  ProInfoModal,
   DuelsHubCard,
   CreateDuelModal,
   DuelInvitePreviewModal,
@@ -24,11 +18,14 @@ import {
 } from '../components/duels';
 import { type ProfileTab } from '../state/navigation';
 import { useAuthConfig } from '../state/AuthConfigContext';
+import { AccountStatusCard, profileNetworkStyles as styles } from './ProfileNetworkStyles';
 
 export interface ProfileNetworkScreenProps {
   initialTab?: ProfileTab;
   onNavigateTab?: (tab: ProfileTab) => void;
 }
+
+type AccountLoadState = 'loading' | 'ready' | 'unauthenticated' | 'network_error';
 
 export function ProfileNetworkScreen({
   initialTab = 'profile',
@@ -43,43 +40,60 @@ export function ProfileNetworkScreen({
   const [utente, setUtente] = useState<UtenteVista | null>(null);
   const [referralStato, setReferralStato] = useState<ReferralStato | null>(null);
   const [duelli, setDuelli] = useState<DuelloVista[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [accountState, setAccountState] = useState<AccountLoadState>('loading');
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Modali
   const [showAuth, setShowAuth] = useState(false);
+  const [showProInfo, setShowProInfo] = useState(false);
   const [showRedeem, setShowRedeem] = useState(false);
   const [showCreateDuel, setShowCreateDuel] = useState(false);
   const [invitePreviewCode, setInvitePreviewCode] = useState<string | null>(null);
   const [activePlayDuelId, setActivePlayDuelId] = useState<string | null>(null);
   const [selectedResultDuel, setSelectedResultDuel] = useState<DuelloVista | null>(null);
 
-  // Sincronizza con initialTab se cambia dall'esterno (deep link)
   useEffect(() => {
-    if (!authRequired) {
-      setActiveTab('profile');
-    } else if (initialTab) {
-      setActiveTab(initialTab);
-    }
+    if (!authRequired) setActiveTab('profile');
+    else if (initialTab) setActiveTab(initialTab);
   }, [initialTab, authRequired]);
 
   const ricaricaDati = useCallback(async () => {
-    setLoading(true);
+    setAccountState('loading');
+    setLoadError(null);
     try {
-      const u = await getMe().catch(() => null);
-      setUtente(u);
-      if (u) {
-        const ref = await getReferralMe().catch(() => null);
-        setReferralStato(ref);
-        const d = await getDuels().catch(() => []);
-        setDuelli(d);
-      } else {
+      const token = await getAuthToken();
+      if (authRequired && !token) {
+        setUtente(null);
         setReferralStato(null);
         setDuelli([]);
+        setAccountState('unauthenticated');
+        return;
       }
-    } finally {
-      setLoading(false);
+      const u = await getMe();
+      setUtente(u);
+      setAccountState('ready');
+      const [ref, d] = await Promise.all([
+        getReferralMe().catch(() => null),
+        getDuels().catch(() => []),
+      ]);
+      setReferralStato(ref);
+      setDuelli(d);
+    } catch (err) {
+      const stillHasToken = await getAuthToken().catch(() => null);
+      const msg = err instanceof Error ? err.message : '';
+      const isAuthErr =
+        (authRequired && !stillHasToken) ||
+        /401|non autorizzat|sessione scaduta|token/i.test(msg);
+      if (isAuthErr) {
+        setUtente(null);
+        setReferralStato(null);
+        setDuelli([]);
+        setAccountState('unauthenticated');
+      } else {
+        setLoadError(msg || 'Connessione non disponibile. Controlla la rete e riprova.');
+        setAccountState('network_error');
+      }
     }
-  }, []);
+  }, [authRequired]);
 
   useEffect(() => {
     ricaricaDati();
@@ -90,11 +104,13 @@ export function ProfileNetworkScreen({
     onNavigateTab?.(t);
   };
 
-  const isPro = utente?.piano_effettivo === 'pro';
+  const isAuthenticatedUser =
+    accountState === 'ready' && !!utente && (!authRequired || utente.user_id !== 'local');
+  const isPro = isAuthenticatedUser && utente?.piano_effettivo === 'pro';
+  const loading = accountState === 'loading';
 
   return (
     <View style={styles.container}>
-      {/* Sotto-Schede / Pillole di Navigazione */}
       <View style={styles.tabBar}>
         <TouchableOpacity
           accessibilityRole="tab"
@@ -164,32 +180,40 @@ export function ProfileNetworkScreen({
         )}
       </View>
 
-      {loading && (
+      {loading && activeTab !== 'duels' && (
         <View style={styles.loaderBox}>
           <ActivityIndicator color={primaryColor} />
         </View>
       )}
 
-      {/* CONTENUTO SCHEDA ATTIVA */}
       <ScrollView contentContainerStyle={styles.content}>
-        {activeTab === 'profile' && (
-          <ProfileCard
-            utente={utente}
-            onOpenAuth={() => setShowAuth(true)}
-            onUpdateName={async (nuovoNome) => {
-              await patchMe({ nome_visualizzato: nuovoNome });
-              await ricaricaDati();
-            }}
-            onLogout={async () => {
-              await signOut();
-              await ricaricaDati();
-            }}
-            onDeleteAccount={async () => {
-              await deleteAccount();
-              await ricaricaDati();
-            }}
-          />
-        )}
+        {activeTab === 'profile' &&
+          (accountState === 'network_error' && !utente ? (
+            <AccountStatusCard
+              title="Impossibile verificare il tuo account"
+              message={loadError || 'Connessione non disponibile. Controlla la rete e riprova.'}
+              retryLabel="Riprova caricamento account"
+              onRetry={ricaricaDati}
+            />
+          ) : (
+            <ProfileCard
+              utente={utente}
+              loading={loading}
+              onOpenAuth={() => setShowAuth(true)}
+              onUpdateName={async (nuovoNome) => {
+                await patchMe({ nome_visualizzato: nuovoNome });
+                await ricaricaDati();
+              }}
+              onLogout={async () => {
+                await signOut();
+                await ricaricaDati();
+              }}
+              onDeleteAccount={async () => {
+                await deleteAccount();
+                await ricaricaDati();
+              }}
+            />
+          ))}
 
         {activeTab === 'referral' && (
           <ReferralCard
@@ -209,29 +233,52 @@ export function ProfileNetworkScreen({
           />
         )}
 
-        {activeTab === 'duels' && (
-          <>
-            {!isPro ? (
-              <ProDuelGuardCard onUpgradePro={() => setShowAuth(true)} />
-            ) : (
-              <DuelsHubCard
-                duelli={duelli}
-                onOpenDuel={(d) => {
-                  if (d.stato === 'completato' || d.la_mia_giocata === 'consegnata') {
-                    setSelectedResultDuel(d);
-                  } else {
-                    setActivePlayDuelId(d.duello_id);
-                  }
-                }}
-                onCreateDuel={() => setShowCreateDuel(true)}
-                onEnterInviteCode={() => setInvitePreviewCode('')}
-              />
-            )}
-          </>
-        )}
+        {activeTab === 'duels' &&
+          (accountState === 'loading' ? (
+            <AccountStatusCard
+              loading
+              message="Verifica dello stato del tuo piano in corso…"
+            />
+          ) : accountState === 'network_error' ? (
+            <AccountStatusCard
+              title="Impossibile verificare il tuo piano"
+              message={loadError || 'Connessione non disponibile. Controlla la rete e riprova.'}
+              retryLabel="Riprova verifica piano"
+              onRetry={ricaricaDati}
+            />
+          ) : isPro ? (
+            <DuelsHubCard
+              duelli={duelli}
+              onOpenDuel={(d) => {
+                if (d.stato === 'completato' || d.la_mia_giocata === 'consegnata') {
+                  setSelectedResultDuel(d);
+                } else {
+                  setActivePlayDuelId(d.duello_id);
+                }
+              }}
+              onCreateDuel={() => setShowCreateDuel(true)}
+              onEnterInviteCode={() => setInvitePreviewCode('')}
+            />
+          ) : (
+            <ProDuelGuardCard
+              onUpgradePro={() => {
+                if (accountState === 'unauthenticated') {
+                  setShowAuth(true);
+                } else {
+                  setShowProInfo(true);
+                }
+              }}
+            />
+          ))}
       </ScrollView>
 
-      {/* MODALI CONDIVISE */}
+      <ProInfoModal
+        visible={showProInfo}
+        email={utente?.email}
+        onClose={() => setShowProInfo(false)}
+        onNavigateReferral={authRequired ? () => handleTabChange('referral') : undefined}
+      />
+
       <AuthModal
         visible={showAuth}
         onClose={() => setShowAuth(false)}
@@ -292,41 +339,3 @@ export function ProfileNetworkScreen({
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    gap: 16,
-  },
-  tabBar: {
-    flexDirection: 'row',
-    gap: 8,
-    paddingVertical: 4,
-  },
-  tabItem: {
-    flex: 1,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-    borderRadius: 12,
-    backgroundColor: '#f1f5f9',
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 44,
-  },
-  tabText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#475569',
-  },
-  tabTextActive: {
-    color: '#ffffff',
-  },
-  loaderBox: {
-    paddingVertical: 8,
-    alignItems: 'center',
-  },
-  content: {
-    paddingBottom: 24,
-    gap: 16,
-  },
-});

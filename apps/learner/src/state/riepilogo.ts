@@ -4,6 +4,7 @@ import {
   displayOptions,
   multiplaGiusta,
   opzioniScelte,
+  selectExamQuestions,
   type Attempt,
 } from '@formazione/learning-engine';
 import { optState } from '@formazione/civis-ui/src/lezione/util';
@@ -77,7 +78,11 @@ export function riepilogoUltimoTentativo(
   if (attempts.some((a) => a.examId !== exam.id))
     throw new Error(`Tentativi di un altro esame in ${exam.id}`);
   const indice = attempts.length - 1;
-  return exam.questionIds.map((id) => {
+  const subsetIds =
+    last.questionIds && last.questionIds.length > 0
+      ? last.questionIds
+      : selectExamQuestions(course, exam, indice);
+  return subsetIds.map((id) => {
     const q = course.questions.find((q) => q.id === id);
     if (!q) throw new Error(`Domanda sconosciuta ${id}`);
     const risposta = last.answers.find((a) => a.questionId === id);

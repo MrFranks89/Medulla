@@ -14,7 +14,7 @@ type ViewProps = AuthViewProps;
 
 // Re-export: verifica email e recupero password vivono in AuthViewsSecondary.tsx
 // (regola delle 400 righe); gli import esistenti da questo modulo restano validi.
-export { VerifyEmailView, ResetPasswordView } from './AuthViewsSecondary';
+export { VerifyEmailView, ResetPasswordView, UpdatePasswordView } from './AuthViewsSecondary';
 
 export function WelcomeView({
   dark,

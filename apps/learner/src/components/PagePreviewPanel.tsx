@@ -1,16 +1,16 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  Text,
-  View,
+  ActivityIndicator,
   Image,
-  Platform,
   Pressable,
   ScrollView,
-  StyleSheet,
+  Text,
+  View,
 } from 'react-native';
 import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
-import { apiUrl } from '../api/documents';
+import { fetchPagePreview, type PreviewAsset } from '../api/documentPreview';
 import { colors } from './ui';
+import { pagePreviewStyles as styles } from './PagePreviewPanelStyles';
 
 export type PagePreviewPanelProps = {
   documentId: string;
@@ -31,14 +31,71 @@ export function PagePreviewPanel({
   onSelectIndex,
   onClose,
 }: PagePreviewPanelProps) {
-  const C = usePalette(), { dark } = useTheme();
+  const C = usePalette(),
+    { dark } = useTheme();
   const total = pages.length;
   const isFirst = safeIndex <= 0;
   const isLast = safeIndex >= total - 1;
 
+  const [previewUri, setPreviewUri] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
+
+  const activeRevokeRef = useRef<(() => void) | null>(null);
+  const requestSeqRef = useRef(0);
+
+  function clearActiveAsset() {
+    const revoke = activeRevokeRef.current;
+    activeRevokeRef.current = null;
+    if (revoke) revoke();
+  }
+
+  useEffect(() => {
+    const seq = ++requestSeqRef.current;
+    const controller = new AbortController();
+
+    clearActiveAsset();
+    setPreviewUri(null);
+    setError(null);
+    setLoading(true);
+
+    fetchPagePreview(documentId, currentPage, controller.signal)
+      .then((asset: PreviewAsset) => {
+        if (seq !== requestSeqRef.current || controller.signal.aborted) {
+          asset.revoke();
+          return;
+        }
+        clearActiveAsset();
+        activeRevokeRef.current = asset.revoke;
+        setPreviewUri(asset.uri);
+        setLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (seq !== requestSeqRef.current || controller.signal.aborted) return;
+        if (err instanceof Error && err.name === 'AbortError') return;
+        setError(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Impossibile caricare l’anteprima della pagina.',
+        );
+        setLoading(false);
+      });
+
+    return () => {
+      controller.abort();
+      requestSeqRef.current += 1;
+      clearActiveAsset();
+    };
+  }, [documentId, currentPage, retryCount]);
+
+  function handleClose() {
+    clearActiveAsset();
+    onClose();
+  }
+
   return (
     <View style={[styles.card, dark && { backgroundColor: C.surface, borderColor: C.border }]}>
-      {/* Intestazione anteprima */}
       <View style={styles.header}>
         <View style={styles.titleRow}>
           <Text style={[styles.title, dark && { color: C.text }]}>Anteprima documento</Text>
@@ -51,7 +108,7 @@ export function PagePreviewPanel({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Chiudi anteprima"
-          onPress={onClose}
+          onPress={handleClose}
           style={({ pressed }) => [
             styles.closeBtn,
             dark && { backgroundColor: C.surfaceHover },
@@ -68,7 +125,6 @@ export function PagePreviewPanel({
         </Text>
       )}
 
-      {/* Striscia di selezione rapida pagina */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -106,7 +162,6 @@ export function PagePreviewPanel({
         })}
       </ScrollView>
 
-      {/* Cornice elegante dell'immagine */}
       <View
         style={[
           styles.imageViewer,
@@ -116,15 +171,39 @@ export function PagePreviewPanel({
         <View style={styles.imagePageBadge}>
           <Text style={styles.imagePageBadgeText}>Pagina originale {currentPage}</Text>
         </View>
-        <Image
-          accessibilityLabel={`Anteprima pagina ${currentPage}`}
-          source={{ uri: `${apiUrl}/documents/${documentId}/pages/${currentPage}/preview` }}
-          style={styles.previewImage}
-          resizeMode="contain"
-        />
+        {loading ? (
+          <View style={styles.stateBox} accessibilityRole="progressbar">
+            <ActivityIndicator size="large" color={dark ? C.teal : colors.teal} />
+            <Text style={[styles.stateText, dark && { color: C.textMuted }]}>
+              Caricamento anteprima pagina {currentPage}…
+            </Text>
+          </View>
+        ) : error ? (
+          <View style={styles.stateBox}>
+            <Text style={[styles.errorText, dark && { color: C.orange }]}>{error}</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Riprova caricamento anteprima"
+              onPress={() => setRetryCount((n) => n + 1)}
+              style={({ pressed }) => [
+                styles.retryBtn,
+                dark && { backgroundColor: C.teal },
+                pressed && { opacity: 0.8 },
+              ]}
+            >
+              <Text style={styles.retryBtnText}>Riprova</Text>
+            </Pressable>
+          </View>
+        ) : previewUri ? (
+          <Image
+            accessibilityLabel={`Anteprima pagina ${currentPage}`}
+            source={{ uri: previewUri }}
+            style={styles.previewImage}
+            resizeMode="contain"
+          />
+        ) : null}
       </View>
 
-      {/* Controlli di navigazione */}
       <View style={styles.navRow}>
         <Pressable
           accessibilityRole="button"
@@ -163,147 +242,3 @@ export function PagePreviewPanel({
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  card: {
-    backgroundColor: 'white',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: colors.line,
-    padding: 16,
-    gap: 14,
-    shadowColor: '#132c3e',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.08,
-    shadowRadius: 10,
-    elevation: 3,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  title: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: colors.navy,
-  },
-  counterBadge: {
-    backgroundColor: colors.pale,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  counterText: {
-    color: colors.teal,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  closeBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: '#f1f5f9',
-  },
-  closeBtnText: {
-    color: colors.muted,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  editingNotice: {
-    fontSize: 12,
-    color: '#9d3a24',
-    fontStyle: 'italic',
-  },
-  stripContainer: {
-    gap: 6,
-    paddingVertical: 4,
-    alignItems: 'center',
-  },
-  stripPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: colors.line,
-    backgroundColor: 'white',
-  },
-  stripPillActive: {
-    backgroundColor: colors.teal,
-    borderColor: colors.teal,
-  },
-  stripPillText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.navy,
-  },
-  stripPillTextActive: {
-    color: 'white',
-  },
-  imageViewer: {
-    backgroundColor: '#f8fafc',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.line,
-    padding: 8,
-    position: 'relative',
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  imagePageBadge: {
-    position: 'absolute',
-    top: 14,
-    right: 14,
-    backgroundColor: 'rgba(19, 44, 62, 0.85)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-    zIndex: 2,
-  },
-  imagePageBadgeText: {
-    color: 'white',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  previewImage: {
-    width: '100%',
-    height: Platform.OS === 'web' ? 420 : 320,
-  },
-  navRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    flexWrap: 'wrap',
-  },
-  navBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 10,
-    backgroundColor: colors.pale,
-  },
-  navBtnDisabled: {
-    opacity: 0.4,
-  },
-  navBtnText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: colors.teal,
-  },
-  navCenterText: {
-    fontSize: 13,
-    color: colors.muted,
-    textAlign: 'center',
-  },
-});

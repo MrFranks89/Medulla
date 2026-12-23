@@ -47,7 +47,8 @@ def test_pdf_range_preserves_original_pages(client):
     assert [block['page'] for block in data['blocks']] == list(range(201, 301))
     assert 'page 201.' in data['blocks'][0]['text']
     assert 'page 300.' in data['blocks'][-1]['text']
-    assert data['status'] == 'needs_review'
+    assert data['status'] == 'ready'
+    assert data['warnings'] == []
 
 
 @pytest.mark.parametrize('start,end', [(0, 1), (2, 1), (1, 3), (True, 2), ('1', 2), (1.0, 2)])
@@ -180,7 +181,9 @@ def test_docling_requires_explicit_local_artifacts(client, monkeypatch):
     doc = upload(client, 'manual.pdf', pdf_bytes())
     response = extraction(client, doc, {'mode': 'all'}, 'docling')
     assert response.status_code == 503
-    assert 'DOCLING_ARTIFACTS_PATH' in response.json()['detail']
+    detail = response.json()['detail']
+    assert 'OCR non disponibile su questo server' in detail
+    assert 'DOCLING_ARTIFACTS_PATH' not in detail
 
 
 def test_docling_artifacts_path_fallback_to_user_cache(monkeypatch, tmp_path):

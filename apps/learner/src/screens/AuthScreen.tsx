@@ -17,22 +17,27 @@ import {
   RegisterView,
   VerifyEmailView,
   ResetPasswordView,
+  UpdatePasswordView,
 } from '../components/account/AuthViews';
 import {
   signInWithEmail,
   signUpWithEmail,
   requestPasswordReset,
+  getAuthToken,
   getMe,
 } from '../api/account';
+import { updateRecoveredPassword } from '../api/accountRecovery';
 
 export function AuthScreen({
   onAuthSuccess,
   initialMode = 'welcome',
   initialReferralCode = '',
+  initialError = null,
 }: {
   onAuthSuccess: (utente: UtenteVista) => void;
   initialMode?: AuthMode;
   initialReferralCode?: string;
+  initialError?: string | null;
 }) {
   const C = usePalette();
   const { dark } = useTheme();
@@ -45,7 +50,7 @@ export function AuthScreen({
   const [nomeVisualizzato, setNomeVisualizzato] = useState('');
   const [referralCode, setReferralCode] = useState(initialReferralCode);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
   const [resetSuccess, setResetSuccess] = useState(false);
 
   const resetForm = () => {
@@ -127,6 +132,30 @@ export function AuthScreen({
     }
   };
 
+  const handleUpdatePassword = async () => {
+    if (!password || password.length < 6) {
+      setError('La nuova password deve contenere almeno 6 caratteri.');
+      return;
+    }
+    if (password !== passwordConfirm) {
+      setError('Le due password non coincidono: controllale e riprova.');
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const currentToken = await getAuthToken();
+      if (!currentToken) throw new Error('Sessione di ripristino scaduta. Richiedi un nuovo link.');
+      await updateRecoveredPassword(password, currentToken);
+      const user = await getMe();
+      onAuthSuccess(user);
+    } catch (e: any) {
+      setError(e.message || 'Impossibile aggiornare la password.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const getTitle = () => {
     switch (mode) {
       case 'login':
@@ -137,6 +166,8 @@ export function AuthScreen({
         return ACCOUNT_MICROCOPY['auth.verify.title'];
       case 'reset_password':
         return ACCOUNT_MICROCOPY['auth.reset.title'];
+      case 'update_password':
+        return 'Imposta nuova password';
       case 'welcome':
       default:
         return ACCOUNT_MICROCOPY['auth.welcome.title'];
@@ -239,6 +270,21 @@ export function AuthScreen({
               loading={loading}
               resetSuccess={resetSuccess}
               onResetPassword={handleResetPassword}
+              onSwitchMode={switchMode}
+            />
+          )}
+
+          {mode === 'update_password' && (
+            <UpdatePasswordView
+              dark={dark}
+              C={C}
+              primaryColor={primaryColor}
+              password={password}
+              setPassword={setPassword}
+              passwordConfirm={passwordConfirm}
+              setPasswordConfirm={setPasswordConfirm}
+              loading={loading}
+              onUpdatePassword={handleUpdatePassword}
               onSwitchMode={switchMode}
             />
           )}

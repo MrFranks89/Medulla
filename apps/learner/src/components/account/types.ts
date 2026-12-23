@@ -1,6 +1,12 @@
 import type { UtenteVista, Piano } from '@formazione/contracts';
 
-export type AuthMode = 'welcome' | 'login' | 'register' | 'verify_email' | 'reset_password';
+export type AuthMode =
+  | 'welcome'
+  | 'login'
+  | 'register'
+  | 'verify_email'
+  | 'reset_password'
+  | 'update_password';
 
 export interface AuthModalProps {
   visible: boolean;

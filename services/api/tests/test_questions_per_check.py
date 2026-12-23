@@ -13,9 +13,16 @@ def test_questions_per_check_pipeline():
     for count in (1, 2, 3):
         res = generate(ext, FakeProvider(), questions_per_check=count)
         mod = res['course']['modules'][0]
-        assert len(mod['lessons'][0]['questionIds']) == count
-        assert len(mod['exam']['questionIds']) == count
-        assert len(res['course']['questions']) == count
+        # Blocco E: conserva l'intero pool valido di domande e imposta questionsPerAttempt
+        pool_len = len(mod['exam']['questionIds'])
+        assert pool_len >= 4
+        assert len(mod['lessons'][0]['questionIds']) == pool_len
+        assert len(res['course']['questions']) == pool_len
+        if count < pool_len:
+            assert mod['exam']['questionsPerAttempt'] == count
+        else:
+            assert 'questionsPerAttempt' not in mod['exam']
+        assert mod['exam']['passingScore'] <= count
 
 
 def test_generation_request_validation():

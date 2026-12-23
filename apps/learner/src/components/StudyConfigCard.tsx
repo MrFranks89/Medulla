@@ -2,7 +2,9 @@ import React, { useState } from 'react';
 import { Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
 import { Button, Card, colors, useUiStyles } from './ui';
+import { ExamRulesConfig, descriviRegoleEsame } from './ExamRulesConfig';
 import { localStyles } from './StudyConfigCardStyles';
+import type { ExamModePreference } from '../state/import';
 
 const DARK_TONE: Record<string, { fg: string; bg: string }> = {
   [colors.tierBase]: { fg: '#60a5fa', bg: 'rgba(37,99,235,0.16)' },
@@ -15,14 +17,19 @@ export interface StudyConfigCardProps {
   includeCourse: boolean;
   includeGamify: boolean;
   includeVoice: boolean;
+  examMode?: ExamModePreference;
+  questionsPerCheck?: 1 | 2 | 3;
   passingScoreCheck?: number;
   passingScoreGate?: number | null;
+  maxAttempts?: number | null;
   onToggleMap: () => void;
   onToggleCourse: () => void;
   onToggleGamify: () => void;
   onToggleVoice: () => void;
+  onChangeExamMode?: (val: ExamModePreference) => void;
   onChangePassingScoreCheck?: (val: number) => void;
   onChangePassingScoreGate?: (val: number | null) => void;
+  onChangeMaxAttempts?: (val: number | null) => void;
   onNext: () => void;
   defaultExpanded?: boolean;
 }
@@ -116,14 +123,19 @@ export function StudyConfigCard({
   includeCourse,
   includeGamify,
   includeVoice,
+  examMode = 'auto',
+  questionsPerCheck = 2,
   passingScoreCheck = 2,
   passingScoreGate = null,
+  maxAttempts = null,
   onToggleMap,
   onToggleCourse,
   onToggleGamify,
   onToggleVoice,
+  onChangeExamMode,
   onChangePassingScoreCheck,
   onChangePassingScoreGate,
+  onChangeMaxAttempts,
   onNext,
   defaultExpanded = true,
 }: StudyConfigCardProps) {
@@ -171,6 +183,9 @@ export function StudyConfigCard({
               {includeCourse
                 ? 'Corso a schede teoriche e quiz di verifica'
                 : 'Quiz di verifica con strumenti interattivi'}
+            </Text>
+            <Text style={[ui.muted, { fontSize: 12, marginTop: 4 }]}>
+              Regole verifica: {descriviRegoleEsame(examMode, passingScoreCheck, passingScoreGate, maxAttempts, questionsPerCheck)}
             </Text>
           </View>
 
@@ -253,71 +268,17 @@ export function StudyConfigCard({
                   <Text style={[localStyles.optionDesc, dark && { color: C.textMuted }]}>
                     Domande a risposta multipla, vero/falso e associazioni con soglia di idoneità.
                   </Text>
-                  <View style={[localStyles.examRulesBox, dark && { borderTopColor: C.border }]}>
-                    <Text style={[localStyles.examRulesTitle, dark && { color: C.text }]}>Regole del test e dell'esame</Text>
-                    <View style={localStyles.examRuleRow}>
-                      <Text style={[localStyles.examRuleLabel, dark && { color: C.textMuted }]}>
-                        Risposte corrette richieste nel test di controllo
-                      </Text>
-                      <View style={localStyles.examButtonGroup}>
-                        {[1, 2, 3].map((val) => {
-                          const active = passingScoreCheck === val;
-                          return (
-                            <Pressable
-                              key={val}
-                              accessibilityRole="button"
-                              accessibilityLabel={`Controllo: ${val} corrette`}
-                              onPress={() => onChangePassingScoreCheck?.(val)}
-                              style={[
-                                localStyles.examBtn,
-                                dark && { backgroundColor: C.surface, borderColor: C.border },
-                                active && localStyles.examBtnActive,
-                              ]}
-                            >
-                              <Text style={[localStyles.examBtnText, dark && { color: C.text }, active && localStyles.examBtnTextActive]}>
-                                {val} {val === 2 ? '(consigliato)' : ''}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    </View>
-                    <View style={localStyles.examRuleRow}>
-                      <Text style={[localStyles.examRuleLabel, dark && { color: C.textMuted }]}>
-                        Risposte corrette richieste nell'esame di sbarramento
-                      </Text>
-                      <View style={localStyles.examButtonGroup}>
-                        {[
-                          { label: 'Non impostato', val: null },
-                          { label: '3', val: 3 },
-                          { label: '4', val: 4 },
-                          { label: '5', val: 5 },
-                        ].map((opt) => {
-                          const active = passingScoreGate === opt.val;
-                          return (
-                            <Pressable
-                              key={opt.label}
-                              accessibilityRole="button"
-                              accessibilityLabel={`Sbarramento: ${opt.label}`}
-                              onPress={() => onChangePassingScoreGate?.(opt.val)}
-                              style={[
-                                localStyles.examBtn,
-                                dark && { backgroundColor: C.surface, borderColor: C.border },
-                                active && localStyles.examBtnActive,
-                              ]}
-                            >
-                              <Text style={[localStyles.examBtnText, dark && { color: C.text }, active && localStyles.examBtnTextActive]}>
-                                {opt.label}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                      <Text style={[localStyles.examHint, dark && { color: C.textMuted }]}>
-                        Se lo sbarramento non è selezionato, dopo due sezioni le verifiche diventano automaticamente esami di sbarramento.
-                      </Text>
-                    </View>
-                  </View>
+                  <ExamRulesConfig
+                    examMode={examMode}
+                    questionsPerCheck={questionsPerCheck}
+                    passingScoreCheck={passingScoreCheck}
+                    passingScoreGate={passingScoreGate}
+                    maxAttempts={maxAttempts}
+                    onChangeExamMode={onChangeExamMode}
+                    onChangePassingScoreCheck={onChangePassingScoreCheck}
+                    onChangePassingScoreGate={onChangePassingScoreGate}
+                    onChangeMaxAttempts={onChangeMaxAttempts}
+                  />
                 </View>
                 <View style={[localStyles.optionFooter, dark && { backgroundColor: C.surfaceDark, borderColor: C.border }]}>
                   <Text style={[localStyles.optionFooterText, { color: dark ? '#34d399' : '#047857' }]}>

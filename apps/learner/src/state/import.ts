@@ -1,6 +1,8 @@
+import { sogliaMinima } from '@formazione/contracts';
 import type { Document, Extraction } from '../api/documents';
 
 export type ImportStep = 'config' | 'material' | 'study';
+export type ExamModePreference = 'auto' | 'practice' | 'gate';
 
 export type ImportState = {
   document: Document | null;
@@ -13,8 +15,11 @@ export type ImportState = {
   includeCourse: boolean;
   includeGamify: boolean;
   includeVoice: boolean;
+  examMode: ExamModePreference;
+  questionsPerCheck: 1 | 2 | 3;
   passingScoreCheck: number;
   passingScoreGate: number | null;
+  maxAttempts: number | null;
   step: ImportStep;
 };
 
@@ -29,8 +34,11 @@ export const initialImport: ImportState = {
   includeCourse: true,
   includeGamify: true,
   includeVoice: true,
+  examMode: 'auto',
+  questionsPerCheck: 2,
   passingScoreCheck: 2,
   passingScoreGate: null,
+  maxAttempts: null,
   step: 'config',
 };
 
@@ -44,8 +52,11 @@ export type ImportAction =
   | { type: 'step'; value: ImportStep }
   | { type: 'toggleMap' | 'toggleCourse' | 'toggleGamify' | 'toggleVoice' }
   | { type: 'includeMap' | 'includeCourse' | 'includeGamify' | 'includeVoice'; value: boolean }
+  | { type: 'examMode'; value: ExamModePreference }
+  | { type: 'questionsPerCheck'; value: 1 | 2 | 3 }
   | { type: 'passingScoreCheck'; value: number }
-  | { type: 'passingScoreGate'; value: number | null };
+  | { type: 'passingScoreGate'; value: number | null }
+  | { type: 'maxAttempts'; value: number | null };
 
 export function importReducer(state: ImportState, action: ImportAction): ImportState {
   switch (action.type) {
@@ -58,6 +69,11 @@ export function importReducer(state: ImportState, action: ImportAction): ImportS
         includeCourse: state.includeCourse,
         includeGamify: state.includeGamify,
         includeVoice: state.includeVoice,
+        examMode: state.examMode,
+        questionsPerCheck: state.questionsPerCheck,
+        passingScoreCheck: state.passingScoreCheck,
+        passingScoreGate: state.passingScoreGate,
+        maxAttempts: state.maxAttempts,
         step: state.step === 'study' ? 'material' : state.step,
         engine: isAudio ? 'trascrizione' : isImage || action.value.hasDigitalText === false ? 'docling' : 'native',
         range: false,
@@ -73,6 +89,11 @@ export function importReducer(state: ImportState, action: ImportAction): ImportS
         includeCourse: state.includeCourse,
         includeGamify: state.includeGamify,
         includeVoice: state.includeVoice,
+        examMode: state.examMode,
+        questionsPerCheck: state.questionsPerCheck,
+        passingScoreCheck: state.passingScoreCheck,
+        passingScoreGate: state.passingScoreGate,
+        maxAttempts: state.maxAttempts,
         step: 'material',
       };
     case 'result':
@@ -87,10 +108,29 @@ export function importReducer(state: ImportState, action: ImportAction): ImportS
       return { ...state, includeGamify: !state.includeGamify };
     case 'toggleVoice':
       return { ...state, includeVoice: !state.includeVoice };
+    case 'questionsPerCheck': {
+      const n = action.value;
+      const min = sogliaMinima(n);
+      const nextCheck = Math.min(n, Math.max(min, state.passingScoreCheck));
+      const nextGate =
+        state.passingScoreGate === null
+          ? null
+          : Math.min(n, Math.max(min, state.passingScoreGate));
+      return {
+        ...state,
+        questionsPerCheck: n,
+        passingScoreCheck: nextCheck,
+        passingScoreGate: nextGate,
+      };
+    }
     case 'includeMap':
     case 'includeCourse':
     case 'includeGamify':
     case 'includeVoice':
+    case 'examMode':
+    case 'passingScoreCheck':
+    case 'passingScoreGate':
+    case 'maxAttempts':
       return { ...state, [action.type]: action.value };
     default:
       return { ...state, [action.type]: action.value, result: null };

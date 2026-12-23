@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import {
   canAccessModule,
@@ -14,11 +14,21 @@ import { Card } from '@formazione/civis-ui/src/comune/Card';
 import { ProgressBar } from '@formazione/civis-ui/src/comune/ProgressBar';
 import { SlideStep } from '@formazione/civis-ui/src/lezione/SlideStep';
 import { course, loadProgress, saveProgress, resetProgress } from '../state/course';
+import {
+  blockedModuleReason,
+  courseNoticeText,
+  firstIncompleteLessonId,
+  isCourseCompleted,
+  isModuleCompleted,
+  isModuleExamPassed,
+  lessonBottomCta,
+} from '../state/courseNavigation';
 import { slidePerCivis } from '../state/slide';
 import { fontiDellaSlide } from '../state/fonti';
 import { SourceNote } from '../components/SourceNote';
 import { SezioneEsame } from '../components/SezioneEsame';
 import { Avviso } from '../components/lettore';
+import { useScrollPannello } from '../components/Guscio';
 import { BannerTipoSlide, BarraSlideSegmentata, RigaModulo } from '../components/SocrateCorso';
 import type { Course } from '@formazione/contracts';
 
@@ -47,6 +57,8 @@ export function CourseScreen({
   // Lezione aperta e slide corrente.
   const [openLesson, setOpenLesson] = useState<string | null>(null),
     [slideIndex, setSlideIndex] = useState(0);
+  const scrollContext = useScrollPannello();
+  const examYRef = useRef<number | null>(null);
   useEffect(() => {
     let live = true;
     loadProgress(course)
@@ -77,44 +89,93 @@ export function CourseScreen({
       setSaving(false);
     }
   }
-  const module = course.modules.find((m) => m.id === active)!;
+  const moduleIndex = course.modules.findIndex((m) => m.id === active);
+  const module = course.modules[moduleIndex]!;
+  const nextModule = course.modules[moduleIndex + 1] ?? null;
   const unlocked = canAccessModule(course, progress, module.id),
     exam = module.exam;
   const lessonsDone = module.lessons.every((l) => progress.completedLessonIds.includes(l.id));
   const totalLessons = course.modules.flatMap((m) => m.lessons).length;
+  const nextModBlocked = nextModule ? blockedModuleReason(course, progress, nextModule.id) : null;
+  const courseDone = isCourseCompleted(course, progress);
+  const currentModDone = isModuleCompleted(course, progress, module);
+
   function chooseModule(id: string) {
     setActive(id);
     setOpenLesson(null);
   }
+  function openNextModule(currentProgress: Progress = progress) {
+    if (!nextModule) {
+      setOpenLesson(null);
+      scrollContext?.scrollToTop?.(true);
+      return;
+    }
+    if (!canAccessModule(course, currentProgress, nextModule.id)) {
+      const reason = blockedModuleReason(course, currentProgress, nextModule.id);
+      if (reason) setError(reason);
+      return;
+    }
+    setError('');
+    setActive(nextModule.id);
+    const firstPending = firstIncompleteLessonId(currentProgress, nextModule);
+    setOpenLesson(firstPending);
+    setSlideIndex(0);
+    scrollContext?.scrollToTop?.(true);
+  }
+  function returnToSummary() {
+    setOpenLesson(null);
+    scrollContext?.scrollToTop?.(true);
+  }
   function openAt(lessonId: string) {
     setOpenLesson(lessonId);
     setSlideIndex(0);
+    scrollContext?.scrollToTop?.(true);
   }
-  function nextSlide(lessonId: string, count: number) {
+  async function nextSlide(lessonId: string, lessonIndex: number, count: number) {
     if (!ready || saving) return;
     if (slideIndex < count - 1) {
       setSlideIndex(slideIndex + 1);
       return;
     }
-    setOpenLesson(null);
+    let nextProgress = progress;
     if (!progress.completedLessonIds.includes(lessonId)) {
       try {
-        void update(completeLesson(course, progress, lessonId));
+        nextProgress = completeLesson(course, progress, lessonId);
       } catch (e) {
-        setError(String(e));
+        setError(e instanceof Error ? e.message : String(e));
+        return;
       }
+      const saved = await update(nextProgress);
+      if (!saved) return;
     }
+    const nextLesson = module.lessons[lessonIndex + 1];
+    if (nextLesson) {
+      setOpenLesson(nextLesson.id);
+      setSlideIndex(0);
+      scrollContext?.scrollToTop?.(true);
+      return;
+    }
+    if (exam) {
+      if (
+        isModuleExamPassed(nextProgress, module) &&
+        nextModule &&
+        canAccessModule(course, nextProgress, nextModule.id)
+      ) {
+        openNextModule(nextProgress);
+        return;
+      }
+      setOpenLesson(null);
+      if (examYRef.current !== null) scrollContext?.scrollTo?.(examYRef.current, true);
+      else scrollContext?.scrollToEnd?.(true);
+      return;
+    }
+    if (nextModule && canAccessModule(course, nextProgress, nextModule.id)) {
+      openNextModule(nextProgress);
+      return;
+    }
+    returnToSummary();
   }
-  const notice =
-    kind === 'practice'
-      ? '🧭 Esercitazione mirata su un ramo della mappa concettuale. Non fa parte del corso; i progressi restano separati.'
-      : kind === 'demo'
-        ? 'Corso dimostrativo sintetico · contenuti e fonti di esempio. Serve a provare lezioni, autovalutazione e sbarramento; non deriva dai tuoi documenti.'
-        : kind === 'published'
-          ? 'Corso pubblicato sul server locale · contenuto revisionato.'
-          : kind === 'draft'
-            ? 'Corso in preparazione. Verifica testi, risposte e riferimenti alle fonti.'
-            : 'Corso importato da JSON · contenuto fornito dall’utente, non generato durante questa sessione.';
+  const notice = courseNoticeText(kind);
   return (
     <View style={{ gap: 18, width: '100%', maxWidth: 760, alignSelf: 'center' }}>
       <View style={{ gap: 6 }}>
@@ -174,6 +235,7 @@ export function CourseScreen({
           if (openLesson === lesson.id) {
             const index = Math.min(slideIndex, lesson.slides.length - 1),
               slide = lesson.slides[index];
+            const bottomCtaLabel = lessonBottomCta(course, progress, moduleIndex, li, index);
             return (
               <Card key={lesson.id}>
                 <View
@@ -210,7 +272,9 @@ export function CourseScreen({
                 <SlideStep
                   key={slide.id}
                   step={slidePerCivis(slide)}
-                  onNext={() => nextSlide(lesson.id, lesson.slides.length)}
+                  onNext={() => void nextSlide(lesson.id, li, lesson.slides.length)}
+                  nextLabel={bottomCtaLabel}
+                  nextDisabled={!ready || saving}
                   moduleColor={C.indigo}
                   onTesti={nessunaLettura}
                 />
@@ -272,17 +336,42 @@ export function CourseScreen({
           );
         })}
       {exam && (
-        <SezioneEsame
-          key={`${module.id}:${epoca}`}
-          course={course}
-          exam={exam}
-          progress={progress}
-          lessonsDone={lessonsDone}
-          ready={ready}
-          saving={saving}
-          onSalva={update}
-          onErrore={setError}
+        <View
+          onLayout={(e) => {
+            examYRef.current = e.nativeEvent.layout.y;
+          }}
+        >
+          <SezioneEsame
+            key={`${module.id}:${epoca}`}
+            course={course}
+            exam={exam}
+            progress={progress}
+            lessonsDone={lessonsDone}
+            ready={ready}
+            saving={saving}
+            onSalva={update}
+            onErrore={setError}
+            onNextModule={nextModule ? () => openNextModule(progress) : undefined}
+            nextModuleBlockedReason={nextModBlocked}
+            courseCompleted={courseDone}
+            onReturnSummary={returnToSummary}
+          />
+        </View>
+      )}
+      {!exam && openLesson === null && currentModDone && nextModule && !nextModBlocked && (
+        <Btn
+          label="Modulo successivo"
+          primary
+          color={C.green}
+          disabled={!ready || saving}
+          onPress={() => openNextModule(progress)}
         />
+      )}
+      {!exam && openLesson === null && courseDone && (
+        <Card>
+          <Avviso testo="Corso completato: hai superato tutte le lezioni e gli esami richiesti." colore={C.green} />
+          <Btn label="Torna al riepilogo del corso" color={C.indigo} disabled={!ready || saving} onPress={returnToSummary} />
+        </Card>
       )}
       <Btn
         label={kind === 'demo' ? 'Azzera il corso dimostrativo' : 'Azzera i progressi locali'}

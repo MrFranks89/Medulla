@@ -4,6 +4,7 @@ import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
 import type { ConceptNode, Course } from '@formazione/contracts';
 import type { Extraction } from '../api/documents';
 import type { Draft } from '../api/generation';
+import type { ExamModePreference } from '../state/import';
 import { Card, Notice, colors, useUiStyles } from './ui';
 import { ProposedIndexPanel } from './ProposedIndexPanel';
 import { ConceptTreeSection } from './ConceptTreeSection';
@@ -20,8 +21,12 @@ export interface StudyExperienceViewProps {
   includeCourse: boolean;
   includeGamify: boolean;
   includeVoice: boolean;
+  examMode?: ExamModePreference;
+  questionsPerCheck?: 1 | 2 | 3;
   passingScoreCheck?: number;
   passingScoreGate?: number | null;
+  maxAttempts?: number | null;
+  onChangeQuestionsPerCheck?: (val: 1 | 2 | 3) => void;
   excludedPages: number[];
   onTogglePage: (pageNumber: number) => void;
   onExcludedPagesChange: (pages: number[]) => void;
@@ -41,8 +46,12 @@ export function StudyExperienceView({
   includeCourse,
   includeGamify,
   includeVoice,
+  examMode,
+  questionsPerCheck,
   passingScoreCheck,
   passingScoreGate,
+  maxAttempts,
+  onChangeQuestionsPerCheck,
   excludedPages,
   onTogglePage,
   onExcludedPagesChange,
@@ -237,8 +246,12 @@ export function StudyExperienceView({
             onDraft={onDraft}
             excludedPages={excludedPages}
             onExcludedPagesChange={onExcludedPagesChange}
+            examMode={examMode}
+            questionsPerCheck={questionsPerCheck}
             passingScoreCheck={passingScoreCheck}
             passingScoreGate={passingScoreGate}
+            maxAttempts={maxAttempts}
+            onChangeQuestionsPerCheck={onChangeQuestionsPerCheck}
             defaultTitle={documentName}
           />
         )}

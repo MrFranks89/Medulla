@@ -4,6 +4,7 @@ import {
   type Course,
   type TipoDomanda,
 } from '@formazione/contracts';
+import { examAttemptSize } from '@formazione/learning-engine';
 export function changeField(course: Course, path: (string | number)[], value: unknown): Course {
   // Copy only the edited path. JSON cloning coerces NaN to null, accidentally
   // turning an invalid attempt limit into the valid "unlimited" sentinel.
@@ -28,7 +29,7 @@ export function erroriSoglia(course: Course): Record<number, string> {
   const errors: Record<number, string> = {};
   course.modules.forEach((module, index) => {
     const message =
-      module.exam && erroreSogliaMinima(module.exam.passingScore, module.exam.questionIds.length);
+      module.exam && erroreSogliaMinima(module.exam.passingScore, examAttemptSize(module.exam));
     if (message) errors[index] = message;
   });
   return errors;
