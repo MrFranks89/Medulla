@@ -15,6 +15,7 @@ import os
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from . import impostazioni
+from .account.policy import richiedi_admin
 from .generation import selection
 
 router = APIRouter()
@@ -42,8 +43,9 @@ def rifiuto(messaggio: str) -> HTTPException:
 
 
 @router.get('/config/ai')
-def leggi_config_ai() -> dict[str, str | bool | None]:
-    """Stato di sola lettura della configurazione AI lato server. Mai restituire chiavi API."""
+def leggi_config_ai(request: Request) -> dict[str, str | bool | None]:
+    """Stato di sola lettura della configurazione AI lato server. Riservato all'amministratore (Annotazione 2)."""
+    richiedi_admin(getattr(request.state, 'utente', None))
     status = selection.config_status()
     provider = selection.selected_name()
     model: str | None = None
@@ -58,12 +60,14 @@ def leggi_config_ai() -> dict[str, str | bool | None]:
 
 
 @router.get('/settings', dependencies=[Depends(solo_locale)])
-def leggi_impostazioni():
+def leggi_impostazioni(request: Request):
+    richiedi_admin(getattr(request.state, 'utente', None))
     return impostazioni.stato()
 
 
 @router.put('/settings', dependencies=[Depends(solo_locale)])
 async def salva_impostazioni(request: Request):
+    richiedi_admin(getattr(request.state, 'utente', None))
     try:
         corpo = json.loads(await request.body())
     except (ValueError, UnicodeDecodeError):

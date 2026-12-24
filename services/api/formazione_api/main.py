@@ -14,11 +14,14 @@ from .editing_routes import router as editing_router
 from .funzioni import router as funzioni_router
 from .gamification_routes import router as gamification_router
 from .generation_routes import router as generation_router
+from .generation.jobs_routes import router as generation_jobs_router
 from .impostazioni_routes import router as impostazioni_router
 from .routes import public_router as health_router, router
 from .routes_account import public_router as public_account_router, router as account_router
 from .account.routes_referral import router as referral_router
 from .account.routes_duelli import public_router as public_duelli_router, router as duelli_router
+from .account.routes_commerciale import public_router as public_billing_router, router as commerciale_router
+from .account.admin_dashboard import router as admin_dashboard_router
 from .storage import Store
 from .voice_recall_routes import router as voice_recall_router
 
@@ -67,7 +70,7 @@ def create_app(storage_dir=None):
     target_storage = storage_dir or os.environ.get('FORMAZIONE_DATA_DIR', default_root)
     app.state.store = Store(target_storage)
 
-    if is_auth_required() or get_db_engine() == 'mysql':
+    if is_auth_required() or get_db_engine() in ('mysql', 'postgres') or app.state.store.backend.is_remote:
         inizializza_db(resolve_db_path(target_storage))
         if is_auth_required():
             from .account.claim_local import avvisa_se_dati_legacy_non_reclamati
@@ -84,11 +87,13 @@ def create_app(storage_dir=None):
     app.include_router(health_router)
     app.include_router(public_account_router)
     app.include_router(public_duelli_router)
+    app.include_router(public_billing_router)
 
     # Rotte protette (richiedono utente_corrente; con AUTH_REQUIRED=false restituisce UTENTE_LOCALE)
     auth_deps = [Depends(utente_corrente)]
     app.include_router(router, dependencies=auth_deps)
     app.include_router(generation_router, dependencies=auth_deps)
+    app.include_router(generation_jobs_router, dependencies=auth_deps)
     app.include_router(editing_router, dependencies=auth_deps)
     app.include_router(impostazioni_router, dependencies=auth_deps)
     app.include_router(branch_quiz_router, dependencies=auth_deps)
@@ -98,6 +103,8 @@ def create_app(storage_dir=None):
     app.include_router(account_router, dependencies=auth_deps)
     app.include_router(referral_router, dependencies=auth_deps)
     app.include_router(duelli_router, dependencies=auth_deps)
+    app.include_router(commerciale_router, dependencies=auth_deps)
+    app.include_router(admin_dashboard_router, dependencies=auth_deps)
     return app
 
 

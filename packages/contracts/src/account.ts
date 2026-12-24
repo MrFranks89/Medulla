@@ -1,6 +1,7 @@
 import { z } from 'zod';
+import { PlanPermissionsSchema, QuotaMensileStatoSchema } from './policy';
 
-export const PianoSchema = z.enum(['base', 'pro']);
+export const PianoSchema = z.enum(['base', 'pro', 'ultra']);
 export type Piano = z.infer<typeof PianoSchema>;
 
 export const UtenteVistaSchema = z.object({
@@ -8,11 +9,14 @@ export const UtenteVistaSchema = z.object({
   email: z.string().nullable(),
   nome_visualizzato: z.string().max(40).nullable(),
   piano_effettivo: PianoSchema,
+  is_admin: z.boolean().optional(),
   limite_base: z.number().int().nonnegative().nullable(),
   corsi_extra_referral: z.number().int().nonnegative(),
   limite_effettivo: z.number().int().nonnegative().nullable(),
   corsi_usati: z.number().int().nonnegative(),
   auth_required: z.boolean(),
+  permessi: PlanPermissionsSchema.nullable().optional(),
+  quota_mensile: QuotaMensileStatoSchema.nullable().optional(),
 });
 export type UtenteVista = z.infer<typeof UtenteVistaSchema>;
 
@@ -25,6 +29,8 @@ export const CourseLimitReachedSchema = z.object({
   corsi_usati: z.number().int().nonnegative(),
   piano: PianoSchema,
   referral_disponibile: z.boolean(),
+  periodo_mese: z.string().optional(),
+  rinnovo_il: z.string().optional(),
 });
 export type CourseLimitReached = z.infer<typeof CourseLimitReachedSchema>;
 
@@ -39,6 +45,9 @@ export const AccountErrorCodeSchema = z.enum([
   'AUTH_TOKEN_EXPIRED',
   'AUTH_REQUIRED_FOR_FEATURE',
   'FEATURE_NOT_ENABLED',
+  'ADMIN_REQUIRED',
+  'PLAN_PAGE_LIMIT_EXCEEDED',
+  'QUIZ_LIMIT_REACHED',
   'COURSE_LIMIT_REACHED',
   'RATE_LIMITED',
 ]);

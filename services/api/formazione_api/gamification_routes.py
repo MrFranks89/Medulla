@@ -7,6 +7,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from .account.policy import richiedi_permesso
 from .gamification import (
     _LOCK_GAMIFICATION,
     EventoGamification,
@@ -28,12 +29,13 @@ router = APIRouter()
 @router.get('/extractions/{identifier}/gamification', response_model=GamificationStateResponse)
 def get_gamification_state(identifier: str, request: Request) -> GamificationStateResponse:
     """Restituisce lo stato gamification dell'estrazione (o lo stato iniziale se assente, senza scrivere)."""
+    richiedi_permesso(getattr(request.state, 'utente', None), 'ripasso_dinamico_sfida')
     store = get_user_store(request)
     # Valida che l'estrazione esista (404 se inesistente o id malformato)
     read_record(store, identifier, 'extraction.json')
 
     with _LOCK_GAMIFICATION:
-        stato = carica_stato(store.root, identifier)
+        stato = carica_stato(store.root, identifier, store=store)
         return crea_risposta_stato(stato, esito=None)
 
 
@@ -44,6 +46,7 @@ def post_gamification_event(
     evento: EventoGamification,
 ) -> GamificationStateResponse:
     """Riceve ed elabora un evento di gioco dentro la sezione critica, restituendo lo stato aggiornato ed esito."""
+    richiedi_permesso(getattr(request.state, 'utente', None), 'ripasso_dinamico_sfida')
     store = get_user_store(request)
     read_record(store, identifier, 'extraction.json')
 
@@ -61,9 +64,9 @@ def post_gamification_event(
         )
 
     with _LOCK_GAMIFICATION:
-        stato = carica_stato(store.root, identifier)
+        stato = carica_stato(store.root, identifier, store=store)
         esito = applica_evento(stato, evento, oggi_utc)
-        salva_stato(store.root, stato)
+        salva_stato(store.root, stato, store=store)
         return crea_risposta_stato(stato, esito)
 
 
@@ -77,6 +80,7 @@ def get_flashcards(
     includeNuove: bool = Query(default=True),
 ) -> MazzoFlashcards:
     """Restituisce il mazzo flashcard derivato deterministicamente dalla mappa concettuale con scadenze Leitner."""
+    richiedi_permesso(getattr(request.state, 'utente', None), 'ripasso_dinamico_sfida')
     store = get_user_store(request)
     read_record(store, identifier, 'extraction.json')
 
@@ -92,7 +96,7 @@ def get_flashcards(
     oggi_str = oggi or datetime.now(timezone.utc).date().isoformat()
 
     with _LOCK_GAMIFICATION:
-        stato = carica_stato(store.root, identifier)
+        stato = carica_stato(store.root, identifier, store=store)
         try:
             return costruisci_mazzo(
                 tree=tree,

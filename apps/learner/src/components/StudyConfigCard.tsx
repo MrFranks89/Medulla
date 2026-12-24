@@ -4,6 +4,7 @@ import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
 import { Button, Card, colors, useUiStyles } from './ui';
 import { ExamRulesConfig, descriviRegoleEsame } from './ExamRulesConfig';
 import { localStyles } from './StudyConfigCardStyles';
+import type { PlanPermissions } from '@formazione/contracts';
 import type { ExamModePreference } from '../state/import';
 
 const DARK_TONE: Record<string, { fg: string; bg: string }> = {
@@ -32,6 +33,7 @@ export interface StudyConfigCardProps {
   onChangeMaxAttempts?: (val: number | null) => void;
   onNext: () => void;
   defaultExpanded?: boolean;
+  permessi?: PlanPermissions | null;
 }
 
 interface ToggleOptionCardProps {
@@ -41,6 +43,7 @@ interface ToggleOptionCardProps {
   description: string;
   footerText: string;
   active: boolean;
+  locked?: boolean;
   accentColor: string;
   softBg: string;
   badgeText?: string;
@@ -56,6 +59,7 @@ function ToggleOptionCard({
   description,
   footerText,
   active,
+  locked = false,
   accentColor,
   softBg,
   badgeText,
@@ -68,13 +72,14 @@ function ToggleOptionCard({
   const tone = DARK_TONE[accentColor];
   const accent = dark && tone ? tone.fg : accentColor;
   const activeBg = dark && tone ? tone.bg : softBg;
+  const effectiveActive = active && !locked;
 
   return (
     <View
       style={[
         localStyles.optionCard,
         compatto && { width: '100%', minWidth: '100%', flex: undefined },
-        active
+        effectiveActive
           ? { borderColor: accent, backgroundColor: activeBg, borderWidth: 2, opacity: 1 }
           : [localStyles.optionCardInactive, dark && { borderColor: C.border, backgroundColor: C.surface }],
       ]}
@@ -91,16 +96,17 @@ function ToggleOptionCard({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={toggleLabel}
-          accessibilityState={{ selected: active }}
+          accessibilityState={{ selected: effectiveActive, disabled: locked }}
+          disabled={locked}
           onPress={onToggle}
           style={({ pressed }) => [
             localStyles.togglePill,
-            { backgroundColor: active ? accentColor : dark ? '#1e293b' : '#e2e8f0' },
-            pressed && { opacity: 0.8 },
+            { backgroundColor: effectiveActive ? accentColor : dark ? '#1e293b' : '#e2e8f0' },
+            pressed && !locked && { opacity: 0.8 },
           ]}
         >
-          <Text style={[localStyles.togglePillText, !active && { color: dark ? C.textMuted : colors.muted }]}>
-            {active ? 'Sì, Includi' : 'No, Escludi'}
+          <Text style={[localStyles.togglePillText, !effectiveActive && { color: dark ? C.textMuted : colors.muted }]}>
+            {locked ? `Piano ${badgeText || 'superiore'}` : effectiveActive ? 'Sì, Includi' : 'No, Escludi'}
           </Text>
         </Pressable>
       </View>
@@ -138,6 +144,7 @@ export function StudyConfigCard({
   onChangeMaxAttempts,
   onNext,
   defaultExpanded = true,
+  permessi = null,
 }: StudyConfigCardProps) {
   const C = usePalette();
   const { dark } = useTheme();
@@ -146,13 +153,16 @@ export function StudyConfigCard({
   const compatto = width < 600;
 
   const [expanded, setExpanded] = useState(defaultExpanded);
+  const lockMap = permessi !== null && !permessi.mappa_concettuale;
+  const lockGamify = permessi !== null && !permessi.ripasso_dinamico_sfida;
+  const lockVoice = permessi !== null && !permessi.ripetizione_voce;
 
   const activeModules: string[] = [];
-  if (includeMap) activeModules.push('Mappa');
+  if (includeMap && !lockMap) activeModules.push('Mappa');
   if (includeCourse) activeModules.push('Corso');
   activeModules.push('Quiz');
-  if (includeGamify) activeModules.push('Ripasso Dinamico');
-  if (includeVoice) activeModules.push('Ripetizione a Voce');
+  if (includeGamify && !lockGamify) activeModules.push('Ripasso Dinamico');
+  if (includeVoice && !lockVoice) activeModules.push('Ripetizione a Voce');
 
   return (
     <Card>
@@ -221,13 +231,14 @@ export function StudyConfigCard({
               <ToggleOptionCard
                 icon="🌳"
                 title="Mappa Concettuale"
-                subtitle="BASE · SCHEMA VISIVO AD ALBERO"
+                subtitle="PRO & ULTRA · SCHEMA VISIVO AD ALBERO"
                 description="Navigazione gerarchica dei nodi logici, definizioni collegate e fonti del testo."
                 footerText="Sintesi visiva e relazioni tra concetti"
                 active={includeMap}
-                accentColor={colors.tierBase}
-                softBg={colors.tierBaseBg}
-                badgeText="Base"
+                locked={lockMap}
+                accentColor={colors.tierPro}
+                softBg={colors.tierProBg}
+                badgeText="Pro"
                 toggleLabel="Includi Mappa Concettuale"
                 compatto={compatto}
                 onToggle={onToggleMap}
@@ -305,13 +316,14 @@ export function StudyConfigCard({
               <ToggleOptionCard
                 icon="⚡"
                 title="Ripasso Dinamico & Sfida a Tempo"
-                subtitle="PRO · PUNTI XP, STREAK E FLASHCARD"
+                subtitle="ULTRA · PUNTI XP, STREAK E FLASHCARD"
                 description="Sessioni rapide, recupero degli errori passati e badge di padronanza."
                 footerText="🔥 Serie giornaliera · ⏱️ Sfida 60s · 🎯 Livelli Argento/Oro"
                 active={includeGamify}
-                accentColor={colors.tierPro}
-                softBg={colors.tierProBg}
-                badgeText="Pro"
+                locked={lockGamify}
+                accentColor={colors.tierUltra}
+                softBg={colors.tierUltraBg}
+                badgeText="Ultra"
                 toggleLabel="Includi Ripasso Dinamico"
                 compatto={compatto}
                 onToggle={onToggleGamify}
@@ -323,6 +335,7 @@ export function StudyConfigCard({
                 description="Ripeti a voce i concetti chiave: analisi di completezza e parole chiave."
                 footerText="🗣️ Esposizione libera · 📊 Parole chiave · 🤖 Feedback tutor"
                 active={includeVoice}
+                locked={lockVoice}
                 accentColor={colors.tierUltra}
                 softBg={colors.tierUltraBg}
                 badgeText="Ultra"

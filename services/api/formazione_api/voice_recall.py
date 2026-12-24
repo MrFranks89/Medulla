@@ -60,11 +60,31 @@ class VoiceRecallScope(BaseModel):
     nodeId: str | None = None
 
 
+class ValutazioneDettaglioPublic(BaseModel):
+    modalita: Literal['ibrida', 'solo_copertura', 'solo_llm']
+    scoreCopertura: int | None = None
+    scoreLLM: int | None = None
+
+
 class ValutazioneDettaglio(BaseModel):
     modalita: Literal['ibrida', 'solo_copertura', 'solo_llm']
     scoreCopertura: int | None = None
     scoreLLM: int | None = None
     provider: str | None = None
+
+
+class VoiceRecallResponsePublic(BaseModel):
+    transcript: str
+    score: int
+    covered: list[str]
+    missing: list[str]
+    advice: str
+    warnings: list[str]
+    inputTipo: Literal['audio', 'testo']
+    durataSecondi: float | None = None
+    scope: VoiceRecallScope
+    valutazione: ValutazioneDettaglioPublic
+    fonti: list[str]
 
 
 class VoiceRecallResponse(BaseModel):
@@ -88,6 +108,12 @@ class VoiceRecallPreviewRequest(BaseModel):
     nodeId: str | None = None
     durationSeconds: int | None = Field(default=None, ge=1, le=300)
     inputTipo: Literal['audio', 'testo'] = 'audio'
+
+
+class VoiceRecallEstimatePublic(BaseModel):
+    blockIds: list[str]
+    fitsBudget: bool
+    warnings: list[str]
 
 
 class VoiceRecallEstimate(BaseModel):

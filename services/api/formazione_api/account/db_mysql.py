@@ -6,6 +6,11 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterable
 
+from .migrazioni_006 import MYSQL_MIGRAZIONE_006, TABLE_MAP_006
+from .migrazioni_007 import MYSQL_MIGRAZIONE_007, TABLE_MAP_007
+from .migrazioni_008 import MYSQL_MIGRAZIONE_008, TABLE_MAP_008
+from .migrazioni_009 import MYSQL_MIGRAZIONE_009, TABLE_MAP_009
+from .migrazioni_010 import MYSQL_MIGRAZIONE_010
 from .mysql_pool import (
     MySQLConfig,
     MySQLConnectionPool,
@@ -29,6 +34,10 @@ TABLE_MAP: dict[str, str] = {
     "duelli": "medulla_duelli",
     "duelli_giocate": "medulla_duelli_giocate",
     "ocr_archivio": "medulla_ocr_archivio",
+    **TABLE_MAP_006,
+    **TABLE_MAP_007,
+    **TABLE_MAP_008,
+    **TABLE_MAP_009,
 }
 
 _TABLE_PATTERN = re.compile(
@@ -138,48 +147,28 @@ MYSQL_MIGRAZIONE_001: list[str] = [
 ]
 
 MYSQL_MIGRAZIONE_002: list[str] = [
-    """
-    CREATE TABLE IF NOT EXISTS medulla_rigenerazioni_corsi (
-        user_id VARCHAR(64) NOT NULL,
-        extraction_id VARCHAR(64) NOT NULL,
-        rigenerazioni_usate INT NOT NULL DEFAULT 0,
-        max_rigenerazioni INT NOT NULL DEFAULT 3,
-        creato_il DATETIME NOT NULL,
-        aggiornato_il DATETIME NOT NULL,
+    """CREATE TABLE IF NOT EXISTS medulla_rigenerazioni_corsi (
+        user_id VARCHAR(64) NOT NULL, extraction_id VARCHAR(64) NOT NULL,
+        rigenerazioni_usate INT NOT NULL DEFAULT 0, max_rigenerazioni INT NOT NULL DEFAULT 3,
+        creato_il DATETIME NOT NULL, aggiornato_il DATETIME NOT NULL,
         PRIMARY KEY (user_id, extraction_id)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-    """,
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci""",
 ]
-
 MYSQL_MIGRAZIONE_003: list[str] = [
-    """
-    CREATE TABLE IF NOT EXISTS medulla_utenti_eliminati (
-        user_id VARCHAR(64) PRIMARY KEY,
-        eliminato_il DATETIME NOT NULL
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-    """,
+    """CREATE TABLE IF NOT EXISTS medulla_utenti_eliminati (
+        user_id VARCHAR(64) PRIMARY KEY, eliminato_il DATETIME NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci""",
 ]
-
 MYSQL_MIGRAZIONE_004: list[str] = [
-    """
-    ALTER TABLE medulla_corsi_utente
-    ADD COLUMN tipo VARCHAR(16) NOT NULL DEFAULT 'corso'
-    """,
+    "ALTER TABLE medulla_corsi_utente ADD COLUMN tipo VARCHAR(16) NOT NULL DEFAULT 'corso'",
 ]
-
 MYSQL_MIGRAZIONE_005: list[str] = [
-    """
-    CREATE TABLE IF NOT EXISTS medulla_ocr_archivio (
-        id VARCHAR(64) PRIMARY KEY,
-        user_id VARCHAR(64) NOT NULL,
-        document_id VARCHAR(64) NOT NULL,
-        extraction_id VARCHAR(64) NOT NULL,
-        nome_file VARCHAR(255) NOT NULL,
-        percorso VARCHAR(512) NOT NULL,
-        selezione VARCHAR(255) NOT NULL DEFAULT '',
-        creato_il VARCHAR(40) NOT NULL
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-    """,
+    """CREATE TABLE IF NOT EXISTS medulla_ocr_archivio (
+        id VARCHAR(64) PRIMARY KEY, user_id VARCHAR(64) NOT NULL,
+        document_id VARCHAR(64) NOT NULL, extraction_id VARCHAR(64) NOT NULL,
+        nome_file VARCHAR(255) NOT NULL, percorso VARCHAR(512) NOT NULL,
+        selezione VARCHAR(255) NOT NULL DEFAULT '', creato_il VARCHAR(40) NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci""",
 ]
 
 MYSQL_MIGRAZIONI: list[tuple[int, str, list[str]]] = [
@@ -188,6 +177,11 @@ MYSQL_MIGRAZIONI: list[tuple[int, str, list[str]]] = [
     (3, "003_utenti_eliminati", MYSQL_MIGRAZIONE_003),
     (4, "004_corsi_utente_tipo", MYSQL_MIGRAZIONE_004),
     (5, "005_ocr_archivio", MYSQL_MIGRAZIONE_005),
+    (6, "006_commerciale_persistenza_voucher_email", MYSQL_MIGRAZIONE_006),
+    (7, "007_generazione_lease", MYSQL_MIGRAZIONE_007),
+    (8, "008_voucher_v2_e_audit_piano", MYSQL_MIGRAZIONE_008),
+    (9, "009_outbox_lease_e_draft_jobs", MYSQL_MIGRAZIONE_009),
+    (10, "010_allineamento_constraint_voucher_email", MYSQL_MIGRAZIONE_010),
 ]
 
 
@@ -265,12 +259,10 @@ class MySQLCursorAdapter:
         return normalized
 
     def fetchone(self) -> dict[str, Any] | None:
-        row = self._cursor.fetchone()
-        return self._normalize_row(row)
+        return self._normalize_row(self._cursor.fetchone())
 
     def fetchall(self) -> list[dict[str, Any]]:
-        rows = self._cursor.fetchall()
-        return [self._normalize_row(r) for r in rows if r is not None]
+        return [self._normalize_row(r) for r in self._cursor.fetchall() if r is not None]
 
     @property
     def rowcount(self) -> int:
@@ -288,6 +280,18 @@ class MySQLConnectionAdapter:
         self._broken = False
         self._closed = False
         self.in_transaction = False
+        self._ctx_depth = 0
+
+    def __enter__(self) -> MySQLConnectionAdapter:
+        if not self.in_transaction:
+            self.begin_transaction()
+        self._ctx_depth += 1
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self._ctx_depth = max(0, self._ctx_depth - 1)
+        if self._ctx_depth == 0 and self.in_transaction:
+            self.commit() if exc_type is None else self.rollback()
 
     def execute(self, sql: str, params: Iterable[Any] | None = None) -> MySQLCursorAdapter:
         translated = translate_sql_for_mysql(sql)

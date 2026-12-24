@@ -101,13 +101,18 @@ def test_auth_off_patch_me_409(tmp_path, monkeypatch):
 
 def test_auth_off_richiedi_funzione_usa_piano_env_come_oggi(monkeypatch):
     monkeypatch.setenv("PIANO_FUNZIONI", "base")
-    richiedi_funzione("gamification")
     with pytest.raises(Exception) as exc:
-        richiedi_funzione("gioco_gruppo_sfida")
+        richiedi_funzione("mappa_concettuale")
     assert exc.value.status_code == 403
 
     monkeypatch.setenv("PIANO_FUNZIONI", "pro")
-    richiedi_funzione("gioco_gruppo_sfida")
+    richiedi_funzione("mappa_concettuale")
+    with pytest.raises(Exception) as exc_u:
+        richiedi_funzione("coach_orale")
+    assert exc_u.value.status_code == 403
+
+    monkeypatch.setenv("PIANO_FUNZIONI", "ultra")
+    richiedi_funzione("coach_orale")
 
 
 # ---------------- C6.1 IDENTITA E JWT CON AUTH=TRUE ----------------
@@ -341,10 +346,12 @@ def test_get_me_corsi_usati_e_limite_effettivo(env_auth_on):
     token = crea_jwt()
     resp = client.get("/me", headers={"Authorization": f"Bearer {token}"})
     data = resp.json()
-    assert data["limite_base"] == 3
+    assert data["limite_base"] == 1
     assert data["corsi_extra_referral"] == 0
-    assert data["limite_effettivo"] == 3
+    assert data["limite_effettivo"] == 1
     assert data["corsi_usati"] == 0
+    assert data["is_admin"] is False
+    assert data["quota_mensile"]["limite_mensile_base"] == 1
 
 
 def test_patch_me_nome_valido_ok_e_422_se_vuoto_o_troppo_lungo(env_auth_on):

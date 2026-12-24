@@ -6,20 +6,56 @@ import { TESTO } from '@formazione/civis-ui/src/tema';
 import { Btn } from '@formazione/civis-ui/src/comune/Btn';
 import { Card } from '@formazione/civis-ui/src/comune/Card';
 import { InterruttoreTema } from '../components/lettore';
+import { getMe } from '../api/account';
 import { leggiConfigAi, type AiConfigStatus } from '../api/settings';
+import { AdminDashboard } from '../components/admin/AdminDashboard';
 
 /**
- * Schermata impostazioni utente (tema, preferenze e stato AI in sola lettura).
- * La configurazione dei provider AI resta esclusivamente in services/api/.env sul server.
+ * Schermata impostazioni utente.
+ * Annotazione 2 del Committente: la sezione «Fornitore AI» (inclusi Provider e Modello)
+ * è visibile esclusivamente all'amministratore confermato lato server (`is_admin === true`).
  */
-export function SettingsScreen({ onChiudi }: { primoAvvio?: boolean; onChiudi: () => void }) {
+export function SettingsScreen({
+  onChiudi,
+  isAdminOverride,
+}: {
+  primoAvvio?: boolean;
+  onChiudi: () => void;
+  isAdminOverride?: boolean;
+}) {
   const C = usePalette();
   const { dark } = useTheme();
   const s = useStyles();
+  const [isAdmin, setIsAdmin] = useState<boolean>(isAdminOverride === true);
+  const [roleChecked, setRoleChecked] = useState<boolean>(isAdminOverride !== undefined);
   const [aiConfig, setAiConfig] = useState<AiConfigStatus | null>(null);
   const [aiError, setAiError] = useState(false);
 
   useEffect(() => {
+    if (isAdminOverride !== undefined) {
+      setIsAdmin(isAdminOverride);
+      setRoleChecked(true);
+      return;
+    }
+    let active = true;
+    getMe()
+      .then((u) => {
+        if (!active) return;
+        setIsAdmin(u.is_admin === true);
+        setRoleChecked(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        setIsAdmin(false);
+        setRoleChecked(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAdminOverride]);
+
+  useEffect(() => {
+    if (!roleChecked || !isAdmin) return;
     let active = true;
     leggiConfigAi()
       .then((cfg) => {
@@ -33,7 +69,7 @@ export function SettingsScreen({ onChiudi }: { primoAvvio?: boolean; onChiudi: (
     return () => {
       active = false;
     };
-  }, []);
+  }, [roleChecked, isAdmin]);
 
   return (
     <View style={localStyles.container}>
@@ -53,76 +89,79 @@ export function SettingsScreen({ onChiudi }: { primoAvvio?: boolean; onChiudi: (
         </View>
       </Card>
 
-      <Card style={{ gap: 12 }}>
-        <Text style={s.eyebrow}>Fornitore AI</Text>
-        {aiError ? (
-          <Text style={[localStyles.bodyText, { color: C.textMuted }]}>
-            Impossibile leggere lo stato della configurazione AI dal server.
-          </Text>
-        ) : !aiConfig ? (
-          <Text style={[localStyles.bodyText, { color: C.textMuted }]}>
-            Verifica configurazione AI in corso...
-          </Text>
-        ) : (
-          <>
-            <View style={localStyles.row}>
-              <Text style={[localStyles.rowLabel, { color: C.text }]}>Stato</Text>
-              <View
-                style={[
-                  localStyles.statusBadge,
-                  aiConfig.configured
-                    ? dark
-                      ? localStyles.badgeOkDark
-                      : localStyles.badgeOk
-                    : dark
-                      ? localStyles.badgeWarnDark
-                      : localStyles.badgeWarn,
-                ]}
-              >
-                <Text
+      {isAdmin && (
+        <Card style={{ gap: 12 }}>
+          <Text style={s.eyebrow}>Fornitore AI</Text>
+          {aiError ? (
+            <Text style={[localStyles.bodyText, { color: C.textMuted }]}>
+              Impossibile leggere lo stato della configurazione AI dal server.
+            </Text>
+          ) : !aiConfig ? (
+            <Text style={[localStyles.bodyText, { color: C.textMuted }]}>
+              Verifica configurazione AI in corso...
+            </Text>
+          ) : (
+            <>
+              <View style={localStyles.row}>
+                <Text style={[localStyles.rowLabel, { color: C.text }]}>Stato</Text>
+                <View
                   style={[
-                    localStyles.statusBadgeText,
+                    localStyles.statusBadge,
                     aiConfig.configured
-                      ? { color: dark ? '#86efac' : '#166534' }
-                      : { color: dark ? '#fcd34d' : '#92400e' },
+                      ? dark
+                        ? localStyles.badgeOkDark
+                        : localStyles.badgeOk
+                      : dark
+                        ? localStyles.badgeWarnDark
+                        : localStyles.badgeWarn,
                   ]}
                 >
-                  {aiConfig.configured ? 'Configurato' : 'Non configurato'}
+                  <Text
+                    style={[
+                      localStyles.statusBadgeText,
+                      aiConfig.configured
+                        ? { color: dark ? '#86efac' : '#166534' }
+                        : { color: dark ? '#fcd34d' : '#92400e' },
+                    ]}
+                  >
+                    {aiConfig.configured ? 'Configurato' : 'Non configurato'}
+                  </Text>
+                </View>
+              </View>
+              <View style={localStyles.row}>
+                <Text style={[localStyles.infoTitle, { color: C.textMuted }]}>Provider</Text>
+                <Text style={[localStyles.infoTitle, { color: C.text }]}>
+                  {aiConfig.provider || 'Non impostato'}
                 </Text>
               </View>
-            </View>
-            <View style={localStyles.row}>
-              <Text style={[localStyles.infoTitle, { color: C.textMuted }]}>Provider</Text>
-              <Text style={[localStyles.infoTitle, { color: C.text }]}>
-                {aiConfig.provider || 'Non impostato'}
-              </Text>
-            </View>
-            <View style={localStyles.row}>
-              <Text style={[localStyles.infoTitle, { color: C.textMuted }]}>Modello</Text>
-              <Text style={[localStyles.infoTitle, { color: C.text }]}>
-                {aiConfig.model || 'Non impostato'}
-              </Text>
-            </View>
-            {!aiConfig.configured && (
-              <Text style={[localStyles.infoDesc, { color: C.textMuted }]}>
-                Imposta GENERATION_PROVIDER, il modello e la chiave in services/api/.env sul server,
-                poi riavvia l'API.
-              </Text>
-            )}
-          </>
-        )}
-      </Card>
+              <View style={localStyles.row}>
+                <Text style={[localStyles.infoTitle, { color: C.textMuted }]}>Modello</Text>
+                <Text style={[localStyles.infoTitle, { color: C.text }]}>
+                  {aiConfig.model || 'Non impostato'}
+                </Text>
+              </View>
+              {!aiConfig.configured && (
+                <Text style={[localStyles.infoDesc, { color: C.textMuted }]}>
+                  Imposta GENERATION_PROVIDER, il modello e la chiave in services/api/.env sul
+                  server, poi riavvia l'API.
+                </Text>
+              )}
+            </>
+          )}
+        </Card>
+      )}
+
+      {isAdmin && <AdminDashboard />}
 
       <Card style={{ gap: 14 }}>
-        <Text style={s.eyebrow}>Esperienza di studio</Text>
         <Text style={[localStyles.bodyText, { color: C.textMuted }]}>
           La piattaforma ottimizza automaticamente le sessioni di ripasso, il tracciamento dei
-          progressi e la sincronizzazione locale del materiale.
+          progressi e la sincronizzazione del materiale.
         </Text>
         <View style={localStyles.infoBox}>
-          <Text style={[localStyles.infoTitle, { color: C.text }]}>Stato archivio locale</Text>
+          <Text style={[localStyles.infoTitle, { color: C.text }]}>Stato archivio</Text>
           <Text style={[localStyles.infoDesc, { color: C.textMuted }]}>
-            Documenti, estrazioni e percorsi formativi salvati localmente.
+            Documenti, estrazioni e percorsi formativi salvati in modo persistente sul tuo account.
           </Text>
         </View>
       </Card>

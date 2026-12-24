@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import get_referral_finestra_ore, get_tetto_corsi_extra
-from .db import db_transaction, open_db
+from .db import DB_INTEGRITY_ERRORS, db_transaction, open_db
 from .modelli import ReferralStato, RegistrazioneVista, RiscattoRisposta
 from .referral_regole import (
     genera_codice_referral,
@@ -43,7 +43,7 @@ def assicura_codice_referral(conn: sqlite3.Connection, user_id: str) -> str:
         nuovo_codice = genera_codice_referral()
         adesso = datetime.now(timezone.utc).isoformat()
         try:
-            with conn:
+            with db_transaction(conn):
                 conn.execute(
                     """
                     UPDATE utenti
@@ -58,7 +58,7 @@ def assicura_codice_referral(conn: sqlite3.Connection, user_id: str) -> str:
             ).fetchone()
             if riga and riga["codice_referral"]:
                 return riga["codice_referral"]
-        except sqlite3.IntegrityError:
+        except DB_INTEGRITY_ERRORS:
             continue
 
     raise RuntimeError("REFERRAL_CODE_GENERATION_FAILED: Impossibile generare codice univoco dopo 5 tentativi.")
@@ -79,11 +79,13 @@ def registra_accesso_recente(
 
     riga = conn.execute(
         """
-        SELECT rowid, visto_il FROM accessi_recenti
-        WHERE user_id = ? AND device_hash IS ? AND ip_hash IS ?
+        SELECT visto_il FROM accessi_recenti
+        WHERE user_id = ?
+          AND ((device_hash = ?) OR (device_hash IS NULL AND ? IS NULL))
+          AND ((ip_hash = ?) OR (ip_hash IS NULL AND ? IS NULL))
         ORDER BY visto_il DESC LIMIT 1
         """,
-        (user_id, device_hash, ip_hash),
+        (user_id, device_hash, device_hash, ip_hash, ip_hash),
     ).fetchone()
 
     if riga:

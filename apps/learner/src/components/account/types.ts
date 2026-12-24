@@ -34,6 +34,8 @@ export interface CourseLimitBannerProps {
   corsiExtraReferral: number;
   piano: Piano;
   referralDisponibile: boolean;
+  rinnovoIl?: string | null;
+  materialiAttivi?: number | null;
   onInviteFriend?: () => void;
   onUpgradePro?: () => void;
 }

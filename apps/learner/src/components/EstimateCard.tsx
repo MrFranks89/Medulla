@@ -2,19 +2,22 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
 import type { GenerationConfig, GenerationEstimate } from '../api/generation';
-import { blocchiStima } from '../state/generazione';
+import { blocchiStima, testoLavoroLungo } from '../state/generazione';
 import { Notice, colors } from './ui';
 
 export function EstimateCard({
   config,
   estimate,
   preventivo,
+  isAdmin = false,
 }: {
   config: GenerationConfig;
   estimate: GenerationEstimate | null;
   preventivo: { testo: string; bloccante: boolean };
+  isAdmin?: boolean;
 }) {
   const C = usePalette(), { dark } = useTheme();
+  const notaLunga = !preventivo.bloccante ? testoLavoroLungo(estimate) : null;
 
   return (
     <View style={[styles.card, dark && { backgroundColor: C.surface, borderColor: C.border }]}>
@@ -36,6 +39,14 @@ export function EstimateCard({
           <Text style={[styles.reassuranceText, dark && { color: C.teal }]}>
             ✓ Configurazione verificata. Il corso sarà salvato nel tuo profilo.
           </Text>
+          {!!notaLunga && (
+            <Text style={[styles.longJobText, dark && { color: C.textMuted }]}>{notaLunga}</Text>
+          )}
+          {isAdmin && !!estimate?.maxCalls && (
+            <Text style={[styles.adminCallsText, dark && { color: C.textMuted }]}>
+              Stima base: fino a {estimate.maxCalls} chiamate (eventuali retry o suddivisioni possono aumentarla).
+            </Text>
+          )}
         </View>
       )}
     </View>
@@ -75,10 +86,21 @@ const styles = StyleSheet.create({
   },
   reassurance: {
     paddingTop: 2,
+    gap: 6,
   },
   reassuranceText: {
     fontSize: 13,
     color: colors.teal,
     fontWeight: '500',
+  },
+  longJobText: {
+    fontSize: 12,
+    color: colors.muted,
+    lineHeight: 18,
+  },
+  adminCallsText: {
+    fontSize: 12,
+    color: colors.muted,
+    fontStyle: 'italic',
   },
 });

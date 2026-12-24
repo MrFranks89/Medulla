@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
 
-Piano = Literal["base", "pro"]
+Piano = Literal["base", "pro", "ultra"]
 
 
 class Utente(BaseModel):
@@ -26,11 +26,14 @@ class UtenteVista(BaseModel):
     email: str | None = None
     nome_visualizzato: str | None = None
     piano_effettivo: Piano
+    is_admin: bool = False
     limite_base: int | None = None
     corsi_extra_referral: int = 0
     limite_effettivo: int | None = None
     corsi_usati: int = 0
     auth_required: bool = False
+    permessi: dict[str, Any] | None = None
+    quota_mensile: dict[str, Any] | None = None
 
 
 class PatchMeRichiesta(BaseModel):

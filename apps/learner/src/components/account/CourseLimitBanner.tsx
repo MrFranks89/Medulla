@@ -11,16 +11,26 @@ export function CourseLimitBanner({
   corsiExtraReferral,
   piano,
   referralDisponibile,
+  rinnovoIl,
   onInviteFriend,
   onUpgradePro,
 }: CourseLimitBannerProps) {
   const C = usePalette(), { dark } = useTheme();
   const primaryColor = C.indigoLight || '#4f46e5';
 
-  // Se utente Pro con corsi illimitati, nessun blocco
-  if (piano === 'pro' && limiteEffettivo === null) {
+  // Se piano Ultra / illimitato, nessun blocco
+  if ((piano === 'ultra' || piano === 'pro') && limiteEffettivo === null) {
     return null;
   }
+
+  const rinnovoLabel = rinnovoIl
+    ? (() => {
+        const d = new Date(rinnovoIl);
+        return Number.isNaN(d.getTime())
+          ? rinnovoIl
+          : d.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric' });
+      })()
+    : null;
 
   const isBlocked = limiteEffettivo !== null && corsiUsati >= limiteEffettivo;
 
@@ -44,6 +54,7 @@ export function CourseLimitBanner({
               {referralDisponibile
                 ? ACCOUNT_MICROCOPY['limit.blocked.descWithReferral']
                 : ACCOUNT_MICROCOPY['limit.blocked.descWithoutReferral']}
+              {rinnovoLabel ? ` Rinnovo quota mensile: ${rinnovoLabel}.` : ''}
             </Text>
           </View>
         </View>
@@ -92,6 +103,7 @@ export function CourseLimitBanner({
         <Text style={styles.infoIcon}>📚</Text>
         <Text style={[styles.infoText, dark && { color: C.text }]}>
           {ACCOUNT_MICROCOPY['limit.banner.info'](corsiUsati, limiteEffettivo)}
+          {rinnovoLabel ? ` · Rinnovo ${rinnovoLabel}` : ''}
         </Text>
         {corsiExtraReferral > 0 && (
           <Text style={[styles.infoExtra, { color: primaryColor }]}>

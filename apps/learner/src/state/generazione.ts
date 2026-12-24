@@ -43,7 +43,7 @@ export function testoPreventivo(stima: GenerationEstimate | null): {
       bloccante: true,
     };
   }
-  if (!stima.available || !stima.maxCostUsd) {
+  if (!stima.available) {
     return {
       testo: 'La generazione non è disponibile al momento: riprova più tardi.',
       bloccante: true,
@@ -177,7 +177,45 @@ export function testoRipresa({ salvati, totali }: BlocchiSalvati): string {
   return `${salvati} di ${totali} blocchi salvati: riprovando si riparte dal blocco ${salvati + 1} per completare il corso.`;
 }
 
-export function etichettaGenerazione(busy: boolean, ripresa: BlocchiSalvati | null): string {
+export function etichettaGenerazione(
+  busy: boolean,
+  ripresa: BlocchiSalvati | null,
+  secondiAttesa = 0,
+): string {
   if (busy) return 'Generazione in corso…';
+  if (secondiAttesa > 0) return `In attesa (${secondiAttesa}s)…`;
   return ripresa ? 'Riprendi la generazione' : 'Genera il corso';
+}
+
+/** Nota preventiva per documenti ampi (molti blocchi): avvisa sui checkpoint automatici. */
+export function testoLavoroLungo(stima: GenerationEstimate | null): string | null {
+  if (!stima?.isLongJob) return null;
+  return 'Documento ampio: la generazione procede a blocchi con salvataggio automatico dei progressi. In caso di pausa potrai riprendere dal punto raggiunto.';
+}
+
+/** Secondi residui fino a `resumeAt` ISO UTC rispetto a `adessoMs`; 0 se assente o già scaduto. */
+export function secondiAttesaResidui(resumeAt: string | null | undefined, adessoMs = Date.now()): number {
+  if (!resumeAt) return 0;
+  const target = Date.parse(resumeAt);
+  if (!Number.isFinite(target)) return 0;
+  const diff = Math.ceil((target - adessoMs) / 1000);
+  return diff > 0 ? diff : 0;
+}
+
+/** Formatta l'attesa di ripresa senza inventare mai una durata se il server non ha fornito `resumeAt`. */
+export function testoAttesaRipresa(resumeAt: string | null | undefined, secondiResidui: number): string {
+  if (resumeAt && secondiResidui > 0) {
+    const dt = new Date(resumeAt);
+    const orario = Number.isFinite(dt.getTime())
+      ? dt.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      : null;
+    const durata =
+      secondiResidui >= 60
+        ? `${Math.floor(secondiResidui / 60)} min ${secondiResidui % 60} s`
+        : `${secondiResidui} s`;
+    return orario
+      ? `Ripresa in attesa fino alle ${orario} (${durata} rimanenti). I blocchi completati sono salvati.`
+      : `Ripresa in attesa (${durata} rimanenti). I blocchi completati sono salvati.`;
+  }
+  return 'Servizio temporaneamente occupato. I blocchi completati sono salvati: puoi riprovare tra qualche istante.';
 }

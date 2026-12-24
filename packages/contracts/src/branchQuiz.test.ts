@@ -72,4 +72,48 @@ describe('BranchQuiz Contracts', () => {
     expect(parsed.questions).toHaveLength(1);
     expect(parsed.sources).toHaveLength(1);
   });
+
+  it('valida payload pubblici non-admin senza costi, token o provider', () => {
+    const publicEstimate = BranchQuizEstimateSchema.parse({
+      blockIds: ['b1'],
+      fitsBudget: true,
+      warnings: [],
+    });
+    expect(publicEstimate.fitsBudget).toBe(true);
+    expect(publicEstimate.maxCostUsd).toBeUndefined();
+    expect(publicEstimate.remainingBudgetUsd).toBeUndefined();
+    expect(publicEstimate.estimatedInputTokens).toBeUndefined();
+
+    const publicRes = BranchQuizResponseSchema.parse({
+      quizId: 'quiz-pub-1',
+      extractionId: 'ext-1',
+      idempotencyKey: 'idemp-pub',
+      branchId: 'branch-1',
+      treeHash: 'thash',
+      attempt: 1,
+      questionCount: 1,
+      questions: [
+        {
+          id: 'question-p1',
+          moduleId: 'module-practice',
+          lessonId: 'lesson-practice',
+          kind: 'single',
+          prompt: 'Domanda pubblica?',
+          options: [
+            { id: 'option-0', text: 'Sì' },
+            { id: 'option-1', text: 'No' },
+          ],
+          correctOptionId: 'option-0',
+          explanation: 'Spiegazione',
+          sourceRefs: ['b1'],
+          difficulty: 'base',
+        },
+      ],
+      sources: [{ blockId: 'b1', ref: 'p. 1' }],
+      warnings: [],
+      createdAt: '2026-12-24T12:00:00Z',
+    });
+    expect(publicRes.costUsd).toBeUndefined();
+    expect(publicRes.crossValidation).toBeUndefined();
+  });
 });

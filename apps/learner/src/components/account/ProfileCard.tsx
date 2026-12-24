@@ -23,7 +23,14 @@ export function ProfileCard({
 
   const isLocalMode =
     !authRequired || !utente || !utente.auth_required || utente.user_id === 'local';
-  const isPro = utente?.piano_effettivo === 'pro';
+  const piano = utente?.piano_effettivo ?? 'base';
+  const isPro = piano === 'pro';
+  const isUltra = piano === 'ultra';
+  const planLabel = isUltra
+    ? ACCOUNT_MICROCOPY['profile.planUltra']
+    : isPro
+      ? ACCOUNT_MICROCOPY['profile.planPro']
+      : ACCOUNT_MICROCOPY['profile.planBase'];
 
   return (
     <View style={[styles.card, dark && { backgroundColor: C.surfaceDark, borderColor: C.border }]}>
@@ -34,9 +41,9 @@ export function ProfileCard({
             {ACCOUNT_MICROCOPY['profile.title']}
           </Text>
         </View>
-        <View style={[styles.badge, isPro ? styles.proBadge : styles.baseBadge]}>
-          <Text style={[styles.badgeText, isPro ? styles.proBadgeText : styles.baseBadgeText]}>
-            {isPro ? ACCOUNT_MICROCOPY['profile.planPro'] : ACCOUNT_MICROCOPY['profile.planBase']}
+        <View style={[styles.badge, isUltra || isPro ? styles.proBadge : styles.baseBadge]}>
+          <Text style={[styles.badgeText, isUltra || isPro ? styles.proBadgeText : styles.baseBadgeText]}>
+            {planLabel}
           </Text>
         </View>
       </View>

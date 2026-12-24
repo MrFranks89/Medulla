@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from .auth import utente_corrente
 from .config import get_referral_salt, is_auth_required, is_trust_proxy
-from .db import open_db, resolve_db_path
+from .db import db_transaction, open_db, resolve_db_path
 from .modelli import ReferralStato, RiscattoRichiesta, RiscattoRisposta, Utente
 from .referral_regole import hash_dispositivo_o_ip, normalizza_codice_referral
 from .referral_repo import (
@@ -59,10 +59,11 @@ def get_referral_me(
     _richiedi_auth_feature(utente)
 
     device_hash, ip_hash = _estrai_hash_richiesta(request)
-    db_path = resolve_db_path()
+    store = getattr(request.app.state, "store", None)
+    db_path = resolve_db_path(store.base_root if store else None)
     conn = open_db(db_path)
     try:
-        with conn:
+        with db_transaction(conn):
             registra_accesso_recente(conn, utente.user_id, device_hash, ip_hash)
         return ottieni_stato_referral(conn, utente.user_id)
     finally:
@@ -90,7 +91,8 @@ def riscatta_codice_referral(
         ) from exc
 
     device_hash, ip_hash = _estrai_hash_richiesta(request)
-    db_path = resolve_db_path()
+    store = getattr(request.app.state, "store", None)
+    db_path = resolve_db_path(store.base_root if store else None)
     conn = open_db(db_path)
     try:
         return applica_referral(

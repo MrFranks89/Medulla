@@ -89,6 +89,9 @@ export function BranchQuizSheet({
 
   const fitsBudget = estimateData ? estimateData.fitsBudget : true;
   const canGenerate = !estimating && !isGenerating && !loading && fitsBudget && !!treeHash;
+  const hasAdminEstimate =
+    typeof estimateData?.maxCostUsd === 'string' &&
+    typeof estimateData?.remainingBudgetUsd === 'string';
 
   return (
     <View style={[styles.container, dark && { backgroundColor: C.surfaceDark, borderColor: C.teal }]}>
@@ -138,24 +141,41 @@ export function BranchQuizSheet({
             {estimating ? (
               <View style={styles.loadingRow}>
                 <ActivityIndicator size="small" color={dark ? C.teal : colors.teal} />
-                <Text style={[styles.estimateText, dark && { color: C.textMuted }]}>Calcolo preventivo in corso…</Text>
+                <Text style={[styles.estimateText, dark && { color: C.textMuted }]}>Verifica disponibilità in corso…</Text>
               </View>
             ) : estimateData ? (
-              <View style={{ gap: 4 }}>
-                <Text style={[styles.estimateTitle, dark && { color: C.text }]}>
-                  {estimateData.expectedCostUsd === '0.0000' || estimateData.expectedCostUsd === '0'
-                    ? 'Nessun costo previsto con il fornitore attuale.'
-                    : `Costo massimo stimato: circa ${estimateData.maxCostUsd} $.`}
-                </Text>
-                <Text style={[styles.estimateDetails, dark && { color: C.textMuted }]}>
-                  {`Budget residuo documento: $${estimateData.remainingBudgetUsd}`}
-                </Text>
-              </View>
+              hasAdminEstimate ? (
+                <View style={{ gap: 4 }}>
+                  <Text style={[styles.estimateTitle, dark && { color: C.text }]}>
+                    {estimateData.expectedCostUsd === '0.0000' || estimateData.expectedCostUsd === '0'
+                      ? 'Nessun costo previsto con il fornitore attuale.'
+                      : `Costo massimo stimato: circa ${estimateData.maxCostUsd} $.`}
+                  </Text>
+                  <Text style={[styles.estimateDetails, dark && { color: C.textMuted }]}>
+                    {`Budget residuo documento: $${estimateData.remainingBudgetUsd}`}
+                  </Text>
+                </View>
+              ) : (
+                <View style={{ gap: 4 }}>
+                  <Text style={[styles.estimateTitle, dark && { color: C.text }]}>
+                    {estimateData.fitsBudget
+                      ? 'Quiz pronto da generare su questo ramo.'
+                      : 'La generazione del quiz non è al momento disponibile.'}
+                  </Text>
+                </View>
+              )
             ) : null}
           </View>
 
           {estimateData && !estimateData.fitsBudget && (
-            <Notice text="Il budget disponibile per questo documento non basta per generare il quiz." error />
+            <Notice
+              text={
+                hasAdminEstimate
+                  ? 'Il budget disponibile per questo documento non basta per generare il quiz.'
+                  : 'La generazione del quiz non è al momento disponibile per questo documento.'
+              }
+              error
+            />
           )}
           {!treeHash && (
             <Notice text="Genera prima la mappa concettuale: serve per collegare il quiz al ramo." />
@@ -196,7 +216,15 @@ export function BranchQuizSheet({
               {`${quizData.questions.length} domande pronte`}
             </Text>
           </View>
-          {quizData.cached && <Notice text="Il quiz è già pronto: non verrà addebitato un nuovo costo." />}
+          {quizData.cached && (
+            <Notice
+              text={
+                typeof quizData.costUsd === 'string'
+                  ? 'Il quiz è già pronto: non verrà addebitato un nuovo costo.'
+                  : 'Il quiz è già pronto: puoi iniziarlo subito.'
+              }
+            />
+          )}
           {quizData.warnings && quizData.warnings.length > 0 && (
             <Notice text={quizData.warnings.map(descriviWarning).join(' · ')} />
           )}

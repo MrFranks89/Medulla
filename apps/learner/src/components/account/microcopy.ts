@@ -27,7 +27,7 @@ export const ACCOUNT_MICROCOPY = {
 
   'auth.verify.title': 'Controlla la tua email',
   'auth.verify.description': 'Ti abbiamo inviato un link. Aprilo per verificare l’indirizzo e continuare.',
-  'auth.verify.ctaDone': 'Email verificata. Benvenuto!',
+  'auth.verify.ctaDone': 'Vai all’accesso',
 
   'auth.reset.title': 'Reimposta la password',
   'auth.reset.description': 'Inserisci la tua email: ti invieremo un link per scegliere una nuova password.',
@@ -74,7 +74,8 @@ export const ACCOUNT_MICROCOPY = {
   'profile.nameSave': 'Salva',
   'profile.planLabel': 'Piano attuale',
   'profile.planBase': 'Piano Base',
-  'profile.planPro': 'Piano Pro Civis',
+  'profile.planPro': 'Piano Pro',
+  'profile.planUltra': 'Piano Ultra',
   'profile.coursesUsed': (used: number, limit: number | null) =>
     limit !== null ? `${used} di ${limit} corsi utilizzati` : `${used} corsi utilizzati (Illimitati)`,
   'profile.extraCourses': (count: number) => `+${count} corsi extra guadagnati con gli inviti`,

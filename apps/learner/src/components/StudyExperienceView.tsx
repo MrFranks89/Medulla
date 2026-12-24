@@ -37,6 +37,7 @@ export interface StudyExperienceViewProps {
   onNavigateDuels?: () => void;
   onNavigateReferral?: () => void;
   onNavigateGiochi?: () => void;
+  isAdmin?: boolean;
 }
 
 export function StudyExperienceView({
@@ -62,6 +63,7 @@ export function StudyExperienceView({
   onNavigateDuels,
   onNavigateReferral,
   onNavigateGiochi,
+  isAdmin = false,
 }: StudyExperienceViewProps) {
   const C = usePalette(), { dark } = useTheme(), ui = useUiStyles();
   const [activeTab, setActiveTab] = useState<StudioTab>('all');
@@ -170,7 +172,10 @@ export function StudyExperienceView({
       </Card>
 
       <Card>
-        <Text style={ui.subtitle}>Fonti estratte · {extraction.blocks.length} blocchi</Text>
+        <Text style={ui.subtitle}>
+          Fonti estratte · {extraction.blocks.length}{' '}
+          {extraction.blocks.length === 1 ? 'blocco' : 'blocchi'}
+        </Text>
         <Notice
           text={
             extraction.status === 'needs_review'
@@ -253,6 +258,7 @@ export function StudyExperienceView({
             maxAttempts={maxAttempts}
             onChangeQuestionsPerCheck={onChangeQuestionsPerCheck}
             defaultTitle={documentName}
+            isAdmin={isAdmin}
           />
         )}
       </Card>

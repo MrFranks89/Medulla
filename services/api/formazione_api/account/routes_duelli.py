@@ -50,6 +50,15 @@ router = APIRouter(prefix="/duels", tags=["duels"])
 public_router = APIRouter(prefix="/duels", tags=["duels"])
 
 
+def _duelli_db_path(request: Request) -> Path:
+    """Deriva il DB applicativo da request.app.state.store.base_root senza dipendere da FORMAZIONE_DATA_DIR."""
+    store = getattr(request.app.state, "store", None)
+    base_root = getattr(store, "base_root", None) if store is not None else None
+    if base_root is None and store is not None:
+        base_root = getattr(store, "root", None)
+    return resolve_db_path(base_root)
+
+
 def _richiedi_auth_duelli(utente: Utente) -> None:
     """Verifica che l'utente non sia anonimo per le feature del duello."""
     if not is_auth_required() or utente.user_id == "local":
@@ -99,7 +108,7 @@ def crea_sfida_duello(
     raw_q = inner.get("questions") or course_data.get("questions") or []
     pool_domande = [dict(q) if hasattr(q, "items") else q.model_dump() if hasattr(q, "model_dump") else q for q in raw_q]
 
-    conn = open_db(resolve_db_path())
+    conn = open_db(_duelli_db_path(request))
     try:
         return crea_duello(
             conn=conn,
@@ -129,9 +138,9 @@ def crea_sfida_duello(
 
 
 @public_router.get("/invite/{codice}", response_model=DuelloAnteprima)
-def anteprima_invito_duello(codice: str) -> DuelloAnteprima:
+def anteprima_invito_duello(codice: str, request: Request) -> DuelloAnteprima:
     """Anteprima pubblica della sfida senza rivelare domande o soluzioni."""
-    conn = open_db(resolve_db_path())
+    conn = open_db(_duelli_db_path(request))
     try:
         d_row = conn.execute("SELECT * FROM duelli WHERE codice_invito = ?", (codice.strip(),)).fetchone()
         if not d_row:
@@ -173,12 +182,13 @@ def anteprima_invito_duello(codice: str) -> DuelloAnteprima:
 @router.post("/{duello_id}/accept", response_model=DuelloVista)
 def accetta_sfida_duello(
     duello_id: str,
+    request: Request,
     richiesta: AccettaDuelloRichiesta | None = None,
     utente: Utente = Depends(utente_corrente),
 ) -> DuelloVista:
     """L'utente autenticato (anche piano Base) accetta la sfida diventando l'avversario."""
     _richiedi_auth_duelli(utente)
-    conn = open_db(resolve_db_path())
+    conn = open_db(_duelli_db_path(request))
     try:
         codice = richiesta.codice_invito if richiesta else None
         accetta_duello(conn, duello_id=duello_id, avversario_id=utente.user_id, codice_invito=codice)
@@ -200,11 +210,12 @@ def accetta_sfida_duello(
 @router.post("/{duello_id}/start", response_model=StartGiocataRisposta)
 def avvia_giocata_duello(
     duello_id: str,
+    request: Request,
     utente: Utente = Depends(utente_corrente),
 ) -> StartGiocataRisposta:
     """Inizia la sessione di gioco: restituisce le domande senza risposte né spiegazioni."""
     _richiedi_auth_duelli(utente)
-    conn = open_db(resolve_db_path())
+    conn = open_db(_duelli_db_path(request))
     try:
         domande, tempo_s, iniziata_dt = inizia_giocata(conn, duello_id, utente.user_id)
         return StartGiocataRisposta(domande=domande, tempo_max_giocata_s=tempo_s, iniziata_il=iniziata_dt)
@@ -229,10 +240,11 @@ def consegna_risposte_duello(
 ) -> ConsegnaRisposta:
     """Consegna le risposte del duello e ne calcola il punteggio lato server."""
     _richiedi_auth_duelli(utente)
-    store = getattr(request.app.state, "store", None)
-    store_root = store.root if store else None
+    app_store = getattr(request.app.state, "store", None)
+    user_store = app_store.per_utente(utente.user_id) if app_store is not None else None
+    store_root = user_store.root if user_store is not None else None
 
-    conn = open_db(resolve_db_path())
+    conn = open_db(_duelli_db_path(request))
     try:
         corrette, tempo_ms, chiuso = consegna_giocata(
             conn=conn,
@@ -240,6 +252,7 @@ def consegna_risposte_duello(
             user_id=utente.user_id,
             risposte=richiesta.risposte,
             store_root=store_root,
+            user_store=user_store,
         )
         return ConsegnaRisposta(corrette=corrette, tempo_totale_ms=tempo_ms, duello_chiuso=chiuso)
     except DuelNotFound as exc:
@@ -259,11 +272,12 @@ def consegna_risposte_duello(
 @router.get("/{duello_id}", response_model=DuelloVista)
 def get_duello_vista(
     duello_id: str,
+    request: Request,
     utente: Utente = Depends(utente_corrente),
 ) -> DuelloVista:
     """Restituisce lo stato corrente e la vista completa del duello per il partecipante."""
     _richiedi_auth_duelli(utente)
-    conn = open_db(resolve_db_path())
+    conn = open_db(_duelli_db_path(request))
     try:
         return ottieni_vista_duello(conn, duello_id, utente.user_id)
     except DuelNotFound as exc:
@@ -280,12 +294,19 @@ def get_risultato_duello(
 ) -> DuelloRisultatoRisposta:
     """Restituisce esito e classifica. Le soluzioni sono incluse solo se l'utente ha consegnato."""
     _richiedi_auth_duelli(utente)
-    store = getattr(request.app.state, "store", None)
-    store_root = store.root if store else None
+    app_store = getattr(request.app.state, "store", None)
+    user_store = app_store.per_utente(utente.user_id) if app_store is not None else None
+    store_root = user_store.root if user_store is not None else None
 
-    conn = open_db(resolve_db_path())
+    conn = open_db(_duelli_db_path(request))
     try:
-        return risultato_duello(conn, duello_id, utente.user_id, store_root=store_root)
+        return risultato_duello(
+            conn,
+            duello_id,
+            utente.user_id,
+            store_root=store_root,
+            user_store=user_store,
+        )
     except DuelNotFound as exc:
         raise HTTPException(status_code=404, detail={"code": "DUEL_NOT_FOUND", "message": str(exc)}) from exc
     except DuelNotFinished as exc:
@@ -297,11 +318,12 @@ def get_risultato_duello(
 @router.post("/{duello_id}/cancel")
 def annulla_duello_creatore(
     duello_id: str,
+    request: Request,
     utente: Utente = Depends(utente_corrente),
 ) -> dict[str, bool]:
     """Annulla la sfida (solo creatore e solo se ancora in_attesa)."""
     _richiedi_auth_duelli(utente)
-    conn = open_db(resolve_db_path())
+    conn = open_db(_duelli_db_path(request))
     try:
         annulla_duello(conn, duello_id, utente.user_id)
         return {"ok": True}
@@ -315,13 +337,14 @@ def annulla_duello_creatore(
 
 @router.get("", response_model=DuelliElencoRisposta)
 def elenca_miei_duelli(
+    request: Request,
     utente: Utente = Depends(utente_corrente),
     limit: int = Query(default=20, ge=1, le=50),
     cursor: int = Query(default=0, ge=0),
 ) -> DuelliElencoRisposta:
     """Restituisce l'elenco paginato dei duelli in cui l'utente partecipa."""
     _richiedi_auth_duelli(utente)
-    conn = open_db(resolve_db_path())
+    conn = open_db(_duelli_db_path(request))
     try:
         righe = conn.execute(
             """

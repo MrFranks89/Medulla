@@ -15,8 +15,13 @@ ISTRUZIONI_DIDATTICHE = ('Sei un autore didattico. Scrivi in italiano un modulo 
                          'Ogni slide e domanda deve citare sourceRefs realmente presenti nel blocco; '
                          'non inventare fatti o fonti. correctIndex è indice a partire da zero. '
                          # Forma piatta delle bozze (generation/bozze.py): ogni campo c'è in ogni domanda.
-                         'Ogni domanda ha tutti i campi: quelli che il suo tipo non usa restano vuoti (stringa '
-                         'vuota, lista vuota, correctIndex 0, correct false). '
+                         'Ogni domanda ha tutti i campi: quelli facoltativi che il suo tipo non usa '
+                         '(situation, sentence, wrong, pairTerms, correctIndexes) restano vuoti '
+                         '(stringa vuota, lista vuota, correctIndex 0, correct false). '
+                         'Questa regola NON riguarda mai i campi obbligatori con minLength: '
+                         'OGNI elemento di questions DEVE avere prompt non vuoto (prompt.strip() non '
+                         'vuoto: vietati stringa vuota, soli spazi, tabulazioni o ritorni a capo), '
+                         'con un testo autonomo e coerente con kind, e explanation e sourceRefs non vuoti. '
                          'Non aggiungere campi excerpt né riscrivere il testo delle fonti. '
                          # Tipi di domanda: regole in packages/contracts/src/tipi.ts e generation/regole.py;
                          # forma delle bozze in generation/bozze.py.

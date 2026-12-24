@@ -145,9 +145,9 @@
     },
     {
       "path": "src/lezione/SlideStep.tsx",
-      "tipo": "copia",
-      "origine": "CivicaApp/src/lezione/SlideStep.tsx",
-      "sha256": "584a88a980f224ee1b97dc01adf0a8135534d7f75ce38bc27508fa4cd0c6879b"
+      "tipo": "sostituto",
+      "sostituisce": "CivicaApp/src/lezione/SlideStep.tsx",
+      "motivo": "Estende SlideStep con le prop opzionali nextLabel e nextDisabled per il lettore web Medulla (ordini 23-25), mantenendo invariati rendering e accessibilità."
     },
     {
       "path": "src/lezione/SpeakerButton.tsx",

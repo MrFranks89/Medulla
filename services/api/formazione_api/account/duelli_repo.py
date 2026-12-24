@@ -27,54 +27,23 @@ from .duelli_regole import (
     stato_effettivo,
     valuta_giocata,
 )
+from .duelli_errori import (
+    DuelActiveLimitReached,
+    DuelAlreadyAccepted,
+    DuelAlreadySubmitted,
+    DuelExpired,
+    DuelNotCancellable,
+    DuelNotFinished,
+    DuelNotFound,
+    DuelNotOpen,
+    DuelNotStarted,
+    DuelSelfAccept,
+    DuelTimeLimitExceeded,
+)
 from .duelli_viste import distribuisci_xp_esito, ottieni_vista_duello
 from .referral_regole import maschera_nome_o_iniziali
 
 logger = logging.getLogger(__name__)
-
-
-class DuelNotFound(Exception):
-    """Duello non trovato o utente non partecipante."""
-
-
-class DuelActiveLimitReached(Exception):
-    """Superato il limite di sfide attive contemporanee per utente."""
-
-
-class DuelSelfAccept(Exception):
-    """Il creatore non può accettare la propria sfida."""
-
-
-class DuelAlreadyAccepted(Exception):
-    """La sfida ha già un avversario accettato."""
-
-
-class DuelExpired(Exception):
-    """Il duello è scaduto."""
-
-
-class DuelNotOpen(Exception):
-    """Il duello non è nello stato aperto richiesto."""
-
-
-class DuelNotStarted(Exception):
-    """La giocata non è stata avviata."""
-
-
-class DuelAlreadySubmitted(Exception):
-    """La giocata è già stata consegnata."""
-
-
-class DuelTimeLimitExceeded(Exception):
-    """Tempo massimo per la giocata superato."""
-
-
-class DuelNotFinished(Exception):
-    """Il duello non è ancora concluso per la visualizzazione dei risultati."""
-
-
-class DuelNotCancellable(Exception):
-    """Il duello non può essere annullato (non in stato in_attesa)."""
 
 
 def crea_duello(
@@ -229,6 +198,7 @@ def consegna_giocata(
     user_id: str,
     risposte: list[Any],
     store_root: Path | None = None,
+    user_store: Any = None,
 ) -> tuple[int, int, bool]:
     """Valuta le risposte, registra la consegna e calcola l'esito se entrambi hanno terminato."""
     adesso = datetime.now(timezone.utc)
@@ -281,6 +251,7 @@ def consegna_giocata(
         # Verifica se l'altra giocata è già consegnata
         tutte = conn.execute("SELECT * FROM duelli_giocate WHERE duello_id = ?", (duello_id,)).fetchall()
         chiuso = False
+        esito_da_accreditare: EsitoDuello | None = None
 
         if len(tutte) == 2 and all(r["consegnata_il"] for r in tutte):
             g_c = next((r for r in tutte if r["user_id"] == d_row["creatore_id"]), None)
@@ -299,11 +270,19 @@ def consegna_giocata(
                 (json.dumps(esito.model_dump()), duello_id),
             )
             chiuso = True
+            esito_da_accreditare = esito
 
-            # Eventi gamification
-            distribuisci_xp_esito(store_root, d_row, esito)
+    # Eventi gamification fuori dalla transazione SQLite per evitare lock su storage_oggetti
+    if esito_da_accreditare is not None:
+        distribuisci_xp_esito(
+            store_root,
+            d_row,
+            esito_da_accreditare,
+            current_user_id=user_id,
+            user_store=user_store,
+        )
 
-        return corrette, tempo_ms, chiuso
+    return corrette, tempo_ms, chiuso
 
 
 def risultato_duello(
@@ -311,6 +290,7 @@ def risultato_duello(
     duello_id: str,
     user_id: str,
     store_root: Path | None = None,
+    user_store: Any = None,
 ) -> DuelloRisultatoRisposta:
     """Restituisce il risultato del duello; include le soluzioni solo se l'utente ha consegnato."""
     adesso = datetime.now(timezone.utc)
@@ -340,8 +320,11 @@ def risultato_duello(
         )
 
         esito_dict: dict[str, Any] | None = None
+        esito_da_accreditare: EsitoDuello | None = None
         if d_row["esito_json"]:
             esito_dict = json.loads(d_row["esito_json"])
+            if stato in ("completato", "scaduto"):
+                esito_da_accreditare = EsitoDuello(**esito_dict)
         elif stato in ("completato", "scaduto"):
             # Chiusura lazy e idempotente
             esito_obj = calcola_esito(
@@ -356,7 +339,7 @@ def risultato_duello(
                 "UPDATE duelli SET stato_salvato = ?, esito_json = ? WHERE duello_id = ?",
                 (stato, json.dumps(esito_dict), duello_id),
             )
-            distribuisci_xp_esito(store_root, d_row, esito_obj)
+            esito_da_accreditare = esito_obj
 
         la_mia_g = next((r for r in giocate if r["user_id"] == user_id), None)
         ha_consegnato = bool(la_mia_g and la_mia_g["consegnata_il"])
@@ -369,11 +352,21 @@ def risultato_duello(
             domande_raw = json.loads(d_row["domande_snapshot"])
             soluzioni = [DomandaDuelloSnapshot(**q) for q in domande_raw]
 
-        return DuelloRisultatoRisposta(
-            stato=stato,
-            esito=EsitoDuello(**esito_dict) if esito_dict else None,
-            soluzioni=soluzioni,
+    # Accredita idempotentemente gli XP del chiamante fuori dalla transazione DB
+    if esito_da_accreditare is not None:
+        distribuisci_xp_esito(
+            store_root,
+            d_row,
+            esito_da_accreditare,
+            current_user_id=user_id,
+            user_store=user_store,
         )
+
+    return DuelloRisultatoRisposta(
+        stato=stato,
+        esito=EsitoDuello(**esito_dict) if esito_dict else None,
+        soluzioni=soluzioni,
+    )
 
 
 def annulla_duello(conn: sqlite3.Connection, duello_id: str, user_id: str) -> None:

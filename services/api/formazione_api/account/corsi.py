@@ -356,9 +356,12 @@ def elimina_corso_utente(
     if trovato and store is not None:
         for suffix in ('course.json', 'draft.json'):
             try:
-                p = store.path(extraction_id, suffix)
-                if p.exists():
-                    p.unlink(missing_ok=True)
+                if hasattr(store, 'delete'):
+                    store.delete(extraction_id, suffix)
+                else:
+                    p = store.path(extraction_id, suffix)
+                    if p.exists():
+                        p.unlink(missing_ok=True)
             except Exception:
                 logger.warning(
                     "elimina_corso_utente: errore rimozione file %s (user_id=%s, extraction_id=%s)",

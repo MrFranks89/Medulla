@@ -12,6 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 
+from .account.policy import is_admin_utente, richiedi_permesso
 from .account.spesa_scope import scope_spesa
 from .generation.causa import errore_fornitore
 from .generation.validazione import crea_valutatore_orale
@@ -30,14 +31,22 @@ from .spesa_voice_recall import decidi_voice, valuta_voice
 from .trascrizione import ESTENSIONI_AUDIO, trascrivi
 from .voice_recall import (
     VoiceRecallEstimate,
+    VoiceRecallEstimatePublic,
     VoiceRecallPreviewRequest,
     VoiceRecallResponse,
+    VoiceRecallResponsePublic,
     VoiceRecallScope,
     ValutazioneDettaglio,
+    ValutazioneDettaglioPublic,
     clamp_risposta_llm,
     componi_valutazione,
     copertura,
     prompt_valutazione_orale,
+)
+
+from .voice_recall_helpers import (
+    risolvi_scope_e_dati as _risolvi_scope_e_dati,
+    spesa_rifiuto_voice_http as _spesa_rifiuto_voice,
 )
 
 logger = logging.getLogger(__name__)
@@ -47,67 +56,12 @@ router = APIRouter(tags=['voice-recall'])
 ESTENSIONI_VALIDE = {'.webm', '.wav', '.mp3', '.m4a', '.ogg'}
 
 
-def _risolvi_scope_e_dati(tree: dict, branch_id: str | None, node_id: str | None, estrazione: dict):
-    """Risolve branchId, nodeId, titolo, summary, keyTerms e blocchi di testo."""
-    branches = tree.get('branches', [])
-    nodo_trovato = None
-    branch_trovato = None
-
-    if node_id:
-        for b in branches:
-            for n in b.get('nodes', []):
-                if n.get('id') == node_id:
-                    nodo_trovato = n
-                    branch_trovato = b
-                    break
-            if nodo_trovato:
-                break
-        if not nodo_trovato:
-            raise HTTPException(404, detail={'code': 'NODE_NOT_FOUND', 'message': f'Nodo {node_id} non trovato.'})
-        if branch_id and branch_trovato.get('id') != branch_id:
-            raise HTTPException(404, detail={'code': 'NODE_NOT_FOUND', 'message': f'Nodo {node_id} non appartiene al ramo {branch_id}.'})
-        branch_id_effettivo = branch_trovato.get('id')
-        titolo = nodo_trovato.get('title', '')
-        summary = nodo_trovato.get('summary', '')
-        key_terms = list(nodo_trovato.get('keyTerms', []))
-        origin_blocks = list(nodo_trovato.get('originBlocks', []))
-    else:
-        for b in branches:
-            if b.get('id') == branch_id:
-                branch_trovato = b
-                break
-        if not branch_trovato:
-            raise HTTPException(404, detail={'code': 'BRANCH_NOT_FOUND', 'message': f'Ramo {branch_id} non trovato.'})
-        branch_id_effettivo = branch_id
-        titolo = branch_trovato.get('title', '')
-        nodi_ramo = branch_trovato.get('nodes', [])
-        summary = '\n\n'.join(n.get('summary', '') for n in nodi_ramo if n.get('summary'))
-        visti = set()
-        key_terms = []
-        for n in nodi_ramo:
-            for kt in n.get('keyTerms', []):
-                if kt not in visti:
-                    visti.add(kt)
-                    key_terms.append(kt)
-        origin_blocks = []
-        for n in nodi_ramo:
-            origin_blocks.extend(n.get('originBlocks', []))
-
-    # Risoluzione blocchi sorgente
-    blocchi_estrazione = estrazione.get('blocks', [])
-    blocchi_sel = []
-    if origin_blocks:
-        ids_origin = {b_id for b_id in origin_blocks if isinstance(b_id, str)}
-        blocchi_sel = [b for b in blocchi_estrazione if b.get('id') in ids_origin][:3]
-    if not blocchi_sel and blocchi_estrazione:
-        blocchi_sel = blocchi_estrazione[:3]
-
-    return branch_id_effettivo, node_id, titolo, summary, key_terms, blocchi_sel
-
-
-@router.post('/extractions/{identifier}/voice-recall/preview', response_model=VoiceRecallEstimate)
+@router.post('/extractions/{identifier}/voice-recall/preview')
 async def preview_voice_recall(identifier: str, body: VoiceRecallPreviewRequest, request: Request):
     """Calcola la stima preventiva di spesa per la sessione di voice recall."""
+    utente = getattr(request.state, 'utente', None)
+    richiedi_permesso(utente, 'ripetizione_voce')
+    is_admin = is_admin_utente(utente)
     store = get_user_store(request)
     extraction = read_record(store, identifier, 'extraction.json')
     try:
@@ -127,7 +81,7 @@ async def preview_voice_recall(identifier: str, body: VoiceRecallPreviewRequest,
         warnings.append('NO_SOURCE_BLOCKS')
 
     valutatore_override = getattr(request.app.state, 'voice_evaluator', None)
-    scope = scope_spesa(getattr(request.state, 'utente', None))
+    scope = scope_spesa(utente)
     try:
         stima = valuta_voice(
             extraction=extraction,
@@ -141,10 +95,14 @@ async def preview_voice_recall(identifier: str, body: VoiceRecallPreviewRequest,
             scope=scope,
         )
     except SpesaRifiuto as rifiuto:
-        detail = {'code': rifiuto.code, 'message': str(rifiuto)}
-        if getattr(rifiuto, 'scope', None):
-            detail['scope'] = rifiuto.scope
-        raise HTTPException(rifiuto.status, detail=detail)
+        raise _spesa_rifiuto_voice(rifiuto, is_admin=is_admin)
+
+    if not is_admin:
+        return VoiceRecallEstimatePublic(
+            blockIds=[b['id'] for b in blocchi_sel],
+            fitsBudget=stima['fitsBudget'],
+            warnings=warnings,
+        ).model_dump()
 
     return VoiceRecallEstimate(
         blockIds=[b['id'] for b in blocchi_sel],
@@ -155,10 +113,10 @@ async def preview_voice_recall(identifier: str, body: VoiceRecallPreviewRequest,
         remainingBudgetUsd=stima['remainingBudgetUsd'],
         valutatore={'enabled': stima['valutatore']['enabled'], 'provider': stima['valutatore']['provider']},
         warnings=warnings,
-    )
+    ).model_dump()
 
 
-@router.post('/extractions/{identifier}/voice-recall', response_model=VoiceRecallResponse)
+@router.post('/extractions/{identifier}/voice-recall')
 async def esegui_voice_recall(
     identifier: str,
     request: Request,
@@ -169,6 +127,9 @@ async def esegui_voice_recall(
     language: str = Form('it'),
 ):
     """Valuta l'esposizione orale dello studente su un nodo o ramo concettuale."""
+    utente = getattr(request.state, 'utente', None)
+    richiedi_permesso(utente, 'ripetizione_voce')
+    is_admin = is_admin_utente(utente)
     # 1. Validazione input primari
     if audio is None and (text is None or not text.strip()):
         raise HTTPException(422, detail={'code': 'INPUT_MANCANTE', 'message': 'Fornire esattamente uno tra audio e text.'})
@@ -223,7 +184,7 @@ async def esegui_voice_recall(
 
         # 3. Guardia di spesa preventiva
         valutatore_override = getattr(request.app.state, 'voice_evaluator', None)
-        scope = scope_spesa(getattr(request.state, 'utente', None))
+        scope = scope_spesa(utente)
         try:
             stima = valuta_voice(
                 extraction=extraction,
@@ -238,10 +199,7 @@ async def esegui_voice_recall(
             )
             decidi_voice(stima, store, scope=scope)
         except SpesaRifiuto as rifiuto:
-            detail = {'code': rifiuto.code, 'message': str(rifiuto)}
-            if getattr(rifiuto, 'scope', None):
-                detail['scope'] = rifiuto.scope
-            raise HTTPException(rifiuto.status, detail=detail)
+            raise _spesa_rifiuto_voice(rifiuto, is_admin=is_admin)
 
         # 4. Trascrizione (E.2-1: la rotta NON tiene GENERAZIONE_IN_CORSO qui)
         if audio is not None:
@@ -257,13 +215,11 @@ async def esegui_voice_recall(
                 durata_misurata = durata_reale
                 trascrizione = ' '.join(b.get('text', '') for b in blocks_tr).strip()
             except SpesaRifiuto as sr:
-                detail = {'code': sr.code, 'message': str(sr)}
-                if getattr(sr, 'scope', None):
-                    detail['scope'] = sr.scope
-                raise HTTPException(sr.status, detail=detail)
+                raise _spesa_rifiuto_voice(sr, is_admin=is_admin)
             except Exception as e:
                 logger.exception("Errore durante la trascrizione audio")
-                raise HTTPException(503, detail={'code': 'not_configured', 'message': str(e)})
+                msg_tr = str(e) if is_admin else 'Servizio di trascrizione temporaneamente non disponibile. Riprova o usa la modalità testo.'
+                raise HTTPException(503, detail={'code': 'not_configured', 'message': msg_tr})
 
             # Controllo parole parlate
             if len(trascrizione.split()) < 5:
@@ -292,7 +248,10 @@ async def esegui_voice_recall(
                 raise HTTPException(409, detail={'code': 'generation_in_progress', 'message': "Un'altra generazione è in corso."})
             try:
                 # Ricontrollo budget dentro lock
-                decidi_voice(stima, store)
+                try:
+                    decidi_voice(stima, store, scope=scope)
+                except SpesaRifiuto as rifiuto:
+                    raise _spesa_rifiuto_voice(rifiuto, is_admin=is_admin)
                 prompt_llm = prompt_valutazione_orale(
                     titolo=titolo,
                     summary=summary,
@@ -300,7 +259,7 @@ async def esegui_voice_recall(
                     blocchi_testo=[b.get('text', '') for b in blocchi_sel],
                     trascrizione=trascrizione,
                 )
-                reg = registro(store)
+                reg = registro(store, scope=scope)
                 corsa_id = str(uuid.uuid4())
                 corsa = dict(
                     id=corsa_id,
@@ -359,6 +318,25 @@ async def esegui_voice_recall(
         # Calcolo spesa totale dichiarata
         costo_totale = Decimal(stima['costoTrascrizioneUsd']) + costo_valutazione_reale
 
+        if not is_admin:
+            return VoiceRecallResponsePublic(
+                transcript=trascrizione,
+                score=score_f,
+                covered=covered_f,
+                missing=missing_f,
+                advice=advice_f,
+                warnings=warnings,
+                inputTipo=input_tipo,
+                durataSecondi=durata_misurata,
+                scope=VoiceRecallScope(branchId=branch_id, nodeId=node_id),
+                valutazione=ValutazioneDettaglioPublic(
+                    modalita=modalita_f,
+                    scoreCopertura=score_copertura,
+                    scoreLLM=score_llm,
+                ),
+                fonti=[b['id'] for b in blocchi_sel],
+            ).model_dump()
+
         return VoiceRecallResponse(
             transcript=trascrizione,
             score=score_f,
@@ -377,7 +355,7 @@ async def esegui_voice_recall(
                 provider=provider_usato if llm_risposta else None,
             ),
             fonti=[b['id'] for b in blocchi_sel],
-        )
+        ).model_dump()
 
     finally:
         if temp_audio_path and temp_audio_path.exists():

@@ -9,5 +9,6 @@ export * from './gamification';
 export * from './voiceRecall';
 export * from './funzioni';
 export * from './account';
+export * from './policy';
 export * from './referral';
 export * from './duelli';

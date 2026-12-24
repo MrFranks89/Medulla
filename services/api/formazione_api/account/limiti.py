@@ -17,6 +17,7 @@ from .config import (
 )
 from .db import db_transaction, open_db, resolve_db_path
 from .modelli import Utente
+from .policy import get_pro_monthly_courses, normalizza_piano
 
 
 class EsitoLimite(BaseModel):
@@ -52,8 +53,8 @@ def valuta_limite(
     corsi_usati: int,
     piano_effettivo: str | None = None,
 ) -> EsitoLimite:
-    """Funzione pura che calcola se l'import di un nuovo corso è consentito."""
-    piano = utente.piano or piano_effettivo or get_default_piano()
+    """Funzione pura che calcola se un nuovo corso è consentito secondo la matrice Base/Pro/Ultra."""
+    piano = normalizza_piano(utente.piano or piano_effettivo or get_default_piano())
     if is_admin_email(utente.email):
         # Amministratori («modalità root»): nessun limite di corsi.
         return EsitoLimite(
@@ -67,8 +68,10 @@ def valuta_limite(
         )
     if utente.limite_corsi is not None:
         limite_base = utente.limite_corsi
-    elif piano == "pro":
+    elif piano == "ultra":
         limite_base = None
+    elif piano == "pro":
+        limite_base = get_pro_monthly_courses()
     else:
         limite_base = get_limite_corsi_default()
 
@@ -80,7 +83,7 @@ def valuta_limite(
         consentito = corsi_usati < limite_effettivo
 
     tetto_extra = get_tetto_corsi_extra()
-    referral_disponibile = (piano != "pro") and (utente.corsi_extra_referral < tetto_extra)
+    referral_disponibile = (piano == "base") and (utente.corsi_extra_referral < tetto_extra)
 
     return EsitoLimite(
         consentito=consentito,

@@ -1,33 +1,46 @@
 import React, { useState, useReducer, useMemo, useEffect, useRef } from 'react';
 import { Text, View, Platform, Pressable } from 'react-native';
 import * as Picker from 'expo-document-picker';
-import { parsePageSelection, selectedPages, mergeIntervals, type PageSelection, type Course, type UtenteVista } from '@formazione/contracts';
+import {
+  parsePageSelection,
+  selectedPages,
+  mergeIntervals,
+  type PageSelection,
+  type Course,
+} from '@formazione/contracts';
 import { uploadDocument, deleteDocument } from '../api/documents';
+import { getDocumentById, getExtractionById, type AccountMaterialItem } from '../api/materials';
 import { FORMATI_AMMESSI, tipiSelettore } from '../api/formats';
-import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
-import { Button, Card, Notice, colors, useUiStyles } from '../components/ui';
+import { useTheme } from '@formazione/civis-ui/src/ThemeProvider';
+import { Button, Card, Notice, useUiStyles } from '../components/ui';
 import { importReducer, initialImport } from '../state/import';
-import { PagePreviewPanel } from '../components/PagePreviewPanel';
-import { ReadingMethodSelector, OCR_UNAVAILABLE_TEXT } from '../components/ReadingMethodSelector';
 import { useAuthConfig } from '../state/AuthConfigContext';
-import { ChaptersSelector } from '../components/ChaptersSelector';
-import { PageRangeCard } from '../components/PageRangeCard';
-import { ExtractionProgressCard } from '../components/ExtractionProgressCard';
 import { StudyConfigCard } from '../components/StudyConfigCard';
 import { StudyExperienceView } from '../components/StudyExperienceView';
 import { UploadedDocCard } from '../components/UploadedDocCard';
+import { MaterialsListCard } from '../components/MaterialsListCard';
+import { MaterialAnalysisCard } from '../components/MaterialAnalysisCard';
 import { FotoPicker, type PickedAsset } from '../components/FotoPicker';
 import { AudioPicker } from '../components/AudioPicker';
-import { CourseLimitBanner } from '../components/account';
-import { getMe } from '../api/account';
+import {
+  AdBannerPlaceholder,
+  BaseUploadConfirmModal,
+  CourseLimitBanner,
+} from '../components/account';
 import { useScrollPannello } from '../components/Guscio';
 import { useOperazioneInterrompibile } from '../components/operazioni/OperazioneInterrompibile';
 import { estrazioneInterrompibile } from '../state/estrazioneInterrompibile';
+import { notifyAccountDataChanged } from '../state/accountEvents';
+import { useImportAccount } from '../state/useImportAccount';
 import { localStyles } from './ImportScreenStyles';
 import type { Draft } from '../api/generation';
 
 export function ImportScreen({
-  onDraft, onStartPractice, onNavigateReferral, onNavigateDuels, onNavigateGiochi,
+  onDraft,
+  onStartPractice,
+  onNavigateReferral,
+  onNavigateDuels,
+  onNavigateGiochi,
 }: {
   onDraft: (draft: Draft) => void;
   onStartPractice?: (course: Course) => void;
@@ -35,24 +48,34 @@ export function ImportScreen({
   onNavigateDuels?: () => void;
   onNavigateGiochi?: () => void;
 }) {
-  const C = usePalette(), { dark } = useTheme(), s = useUiStyles(), { ocrAvailable } = useAuthConfig();
+  const { dark } = useTheme(),
+    s = useUiStyles(),
+    { ocrAvailable } = useAuthConfig();
   const [state, dispatch] = useReducer(importReducer, initialImport);
-  const { document, range, from, to, engine, result, step, includeMap, includeCourse, includeGamify, includeVoice, examMode, questionsPerCheck, passingScoreCheck, passingScoreGate, maxAttempts } = state;
+  const {
+    document, range, from, to, engine, result, step,
+    includeMap, includeCourse, includeGamify, includeVoice,
+    examMode, questionsPerCheck, passingScoreCheck, passingScoreGate, maxAttempts,
+  } = state;
+  const {
+    utente, isAdmin, permessi, isQuotaExhausted, requiresBaseUploadConfirm,
+    corsiResidui, limiteEffettivo, rinnovoIl, maxAllowedPagesFor,
+  } = useImportAccount();
+
   const ocrBlocked = !ocrAvailable && (document?.kind === 'image' || engine === 'docling');
-  const [utente, setUtente] = useState<UtenteVista | null>(null);
-  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [showPreview, setShowPreview] = useState(false);
-  const [activePageIndex, setActivePageIndex] = useState(0), [lastValidPages, setLastValidPages] = useState<number[]>([]);
-  const [excludedPages, setExcludedPages] = useState<number[]>([]), [rangeHighlighted, setRangeHighlighted] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [showPreview, setShowPreview] = useState(false);
+  const [activePageIndex, setActivePageIndex] = useState(0);
+  const [lastValidPages, setLastValidPages] = useState<number[]>([]);
+  const [excludedPages, setExcludedPages] = useState<number[]>([]);
+  const [rangeHighlighted, setRangeHighlighted] = useState(false);
   const [selectedIntervals, setSelectedIntervals] = useState<{ fromPage: number; toPage: number }[]>([]);
-  // Interruzione dell'estrazione e conflitto tra operazioni lunghe (21 dicembre 2026).
+  const [pendingAsset, setPendingAsset] = useState<Picker.DocumentPickerAsset | PickedAsset | null>(null);
+
   const { esegui, elementoConflitto } = useOperazioneInterrompibile();
   const interrompiRef = useRef<(() => void) | null>(null);
-
   const scrollContext = useScrollPannello();
-
-  useEffect(() => {
-    getMe().then(setUtente).catch(() => {});
-  }, []);
 
   useEffect(() => {
     scrollContext?.scrollToTop?.(false);
@@ -79,11 +102,12 @@ export function ImportScreen({
   }
 
   const selectionInfo = useMemo(() => {
-    if (!document) return { valid: false, pages: [] as number[], count: 0, error: null, sel: { mode: 'all' as const } };
-    if (document.kind === 'image' || document.kind === 'audio') return { valid: true, pages: [1], count: 1, error: null, sel: { mode: 'all' as const } };
-    if (document.kind !== 'pdf' || !document.pageCount) {
+    if (!document)
       return { valid: false, pages: [] as number[], count: 0, error: null, sel: { mode: 'all' as const } };
-    }
+    if (document.kind === 'image' || document.kind === 'audio')
+      return { valid: true, pages: [1], count: 1, error: null, sel: { mode: 'all' as const } };
+    if (document.kind !== 'pdf' || !document.pageCount)
+      return { valid: false, pages: [] as number[], count: 0, error: null, sel: { mode: 'all' as const } };
     try {
       let sel: PageSelection;
       if (!range) {
@@ -104,7 +128,9 @@ export function ImportScreen({
       return { valid: true, pages, count: pages.length, error: null, sel };
     } catch {
       return {
-        valid: false, pages: [] as number[], count: 0,
+        valid: false,
+        pages: [] as number[],
+        count: 0,
         error: `Intervallo non valido: inserisci numeri interi tra 1 e ${document.pageCount}.`,
         sel: { mode: 'all' as const },
       };
@@ -117,13 +143,15 @@ export function ImportScreen({
     }
   }, [selectionInfo.valid, selectionInfo.pages]);
 
-  const previewPages = selectionInfo.valid
-    ? selectionInfo.pages
-    : lastValidPages.length > 0 ? lastValidPages : [];
+  const maxAllowedPages = document?.pageCount ? maxAllowedPagesFor(document.pageCount) : null;
+  const pageCapApplied = !!document?.pageCount && maxAllowedPages !== null && maxAllowedPages < document.pageCount;
+  const selectedExceedsBaseCap = pageCapApplied && selectionInfo.valid && selectionInfo.count > (maxAllowedPages ?? 0);
+
+  const previewPages = selectionInfo.valid ? selectionInfo.pages : lastValidPages;
   const safeIndex = Math.min(activePageIndex, Math.max(0, previewPages.length - 1));
   const currentPage = previewPages[safeIndex] ?? 1;
 
-  async function accetta(asset: Picker.DocumentPickerAsset | PickedAsset) {
+  async function eseguiUpload(asset: Picker.DocumentPickerAsset | PickedAsset) {
     setBusy(true);
     setError('');
     try {
@@ -134,6 +162,7 @@ export function ImportScreen({
       setLastValidPages([]);
       setExcludedPages([]);
       setRangeHighlighted(false);
+      notifyAccountDataChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Caricamento non riuscito.');
     } finally {
@@ -141,7 +170,23 @@ export function ImportScreen({
     }
   }
 
+  async function accetta(asset: Picker.DocumentPickerAsset | PickedAsset) {
+    if (isQuotaExhausted) {
+      setError('Hai esaurito la quota mensile disponibile: impossibile avviare il caricamento.');
+      return;
+    }
+    if (requiresBaseUploadConfirm) {
+      setPendingAsset(asset);
+      return;
+    }
+    await eseguiUpload(asset);
+  }
+
   async function pick() {
+    if (isQuotaExhausted) {
+      setError('Hai esaurito la quota mensile disponibile: impossibile avviare il caricamento.');
+      return;
+    }
     try {
       const res = await Picker.getDocumentAsync({
         type: tipiSelettore(Platform.OS === 'web'),
@@ -155,11 +200,19 @@ export function ImportScreen({
   }
 
   function extract() {
-    if (!document) return;
+    if (!document || selectedExceedsBaseCap) return;
     estrazioneInterrompibile({
-      esegui, document, engine, setBusy, setError,
+      esegui,
+      document,
+      engine,
+      setBusy,
+      setError,
       sel: range && document.kind === 'pdf' ? selectionInfo.sel : { mode: 'all' as const },
-      onRisultato: (value) => { dispatch({ type: 'result', value }); setExcludedPages([]); },
+      onRisultato: (value) => {
+        dispatch({ type: 'result', value });
+        setExcludedPages([]);
+        notifyAccountDataChanged();
+      },
       onInterrompi: (fn) => { interrompiRef.current = fn; },
     });
   }
@@ -167,7 +220,8 @@ export function ImportScreen({
   function togglePreview() {
     if (showPreview) { setShowPreview(false); return; }
     if (selectionInfo.valid || previewPages.length > 0) {
-      setShowPreview(true); setError('');
+      setShowPreview(true);
+      setError('');
     } else {
       setError(selectionInfo.error || 'Controlla l’intervallo: servono numeri interi tra 1 e il totale.');
     }
@@ -180,11 +234,30 @@ export function ImportScreen({
       dispatch({ type: 'resetDocument' });
       setShowPreview(false);
       setActivePageIndex(0);
-      setLastValidPages([]); setExcludedPages([]); setRangeHighlighted(false);
+      setLastValidPages([]);
+      setExcludedPages([]);
+      setRangeHighlighted(false);
+      notifyAccountDataChanged();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Eliminazione non riuscita.');
     }
   }
+
+  async function handleReopenMaterial(item: AccountMaterialItem) {
+    setError('');
+    if (item.documentId) {
+      dispatch({ type: 'document', value: await getDocumentById(item.documentId) });
+    }
+    if (item.extractionId) {
+      dispatch({ type: 'result', value: await getExtractionById(item.extractionId) });
+    } else {
+      dispatch({ type: 'step', value: 'material' });
+    }
+  }
+
+  const effMap = permessi ? includeMap && permessi.mappa_concettuale : includeMap;
+  const effGamify = permessi ? includeGamify && permessi.ripasso_dinamico_sfida : includeGamify;
+  const effVoice = permessi ? includeVoice && permessi.ripetizione_voce : includeVoice;
 
   return (
     <View style={{ gap: 20 }}>
@@ -194,24 +267,44 @@ export function ImportScreen({
         mantenendo il controllo sulle fonti estratte.
       </Text>
 
-      {utente && utente.limite_effettivo !== null && utente.corsi_usati >= utente.limite_effettivo && (
+      {utente && utente.limite_effettivo !== null && (
         <CourseLimitBanner
           corsiUsati={utente.corsi_usati}
           limiteEffettivo={utente.limite_effettivo}
           limiteBase={utente.limite_base}
           corsiExtraReferral={utente.corsi_extra_referral}
           piano={utente.piano_effettivo}
-          referralDisponibile={utente.corsi_extra_referral < 5}
+          referralDisponibile={utente.piano_effettivo === 'base' && utente.corsi_extra_referral < 5}
+          rinnovoIl={rinnovoIl}
           onInviteFriend={onNavigateReferral}
         />
       )}
 
+      {utente?.auth_required && (
+        <AdBannerPlaceholder piano={utente.piano_effettivo} isAdmin={isAdmin} />
+      )}
+
+      <BaseUploadConfirmModal
+        visible={pendingAsset !== null}
+        fileName={pendingAsset?.name}
+        corsiResidui={corsiResidui}
+        limiteEffettivo={limiteEffettivo ?? 1}
+        rinnovoIl={rinnovoIl ?? undefined}
+        onCancel={() => setPendingAsset(null)}
+        onConfirm={() => {
+          const asset = pendingAsset;
+          setPendingAsset(null);
+          if (asset) void eseguiUpload(asset);
+        }}
+      />
+
       {step === 'config' && (
         <StudyConfigCard
-          includeMap={includeMap} includeCourse={includeCourse}
-          includeGamify={includeGamify} includeVoice={includeVoice}
+          includeMap={effMap} includeCourse={includeCourse}
+          includeGamify={effGamify} includeVoice={effVoice}
           examMode={examMode} questionsPerCheck={questionsPerCheck} maxAttempts={maxAttempts}
           passingScoreCheck={passingScoreCheck} passingScoreGate={passingScoreGate}
+          permessi={permessi}
           onToggleMap={() => dispatch({ type: 'toggleMap' })}
           onToggleCourse={() => dispatch({ type: 'toggleCourse' })}
           onToggleGamify={() => dispatch({ type: 'toggleGamify' })}
@@ -247,126 +340,32 @@ export function ImportScreen({
             <Button
               label={busy ? 'Operazione in corso…' : document ? 'Scegli un altro documento' : 'Scegli un documento'}
               onPress={pick}
-              disabled={busy}
+              disabled={busy || isQuotaExhausted}
             />
-            <FotoPicker onPick={accetta} onError={setError} disabled={busy} />
-            <AudioPicker onPick={accetta} onError={setError} disabled={busy} />
-            {document && (
-              <UploadedDocCard
-                document={document}
-                onDelete={handleDelete}
-                disabled={busy}
-              />
-            )}
+            <FotoPicker onPick={accetta} onError={setError} disabled={busy || isQuotaExhausted} />
+            <AudioPicker onPick={accetta} onError={setError} disabled={busy || isQuotaExhausted} />
+            {document && <UploadedDocCard document={document} onDelete={handleDelete} disabled={busy} />}
           </Card>
 
+          {utente?.auth_required && <MaterialsListCard onReopenMaterial={handleReopenMaterial} />}
+
           {document && (
-            <Card>
-              <Text style={s.subtitle}>
-                {document.kind === 'image' ? '02 · Elaborazione immagine' : document.kind === 'audio' ? '02 · Trascrizione audio' : '02 · Scegli cosa analizzare'}
-              </Text>
-              <Text style={s.muted}>
-                {document.kind === 'image'
-                  ? ocrAvailable ? 'La foto verrà letta con riconoscimento ottico del testo (OCR).' : OCR_UNAVAILABLE_TEXT
-                  : document.kind === 'audio'
-                    ? 'Verrà trascritto automaticamente con riconoscimento vocale. Controlla il testo prima di generare: nomi propri e numeri possono essere imprecisi.'
-                    : 'Scegli se analizzare l’intero documento o un intervallo di pagine.'}
-              </Text>
-
-              {document.kind !== 'image' && document.kind !== 'audio' && (
-                <>
-                  <View style={s.row}>
-                    <Button label="Tutto il volume" disabled={busy} secondary={range} onPress={() => setRange(false)} />
-                    <Button label="Da pagina… a pagina…" secondary={!range} disabled={busy || document.kind !== 'pdf'} onPress={() => setRange(true)} />
-                  </View>
-
-                  {!range ? (
-                    <Text style={s.muted}>Verrà analizzato l'intero documento.</Text>
-                  ) : (
-                    <>
-                      {document.kind !== 'pdf' && (
-                        <Text style={s.muted}>
-                          La selezione per pagina richiede un PDF. Per gli altri formati si elabora tutto.
-                        </Text>
-                      )}
-
-                      {document.kind === 'pdf' && document.pageCount !== null && (
-                        <PageRangeCard
-                          pageCount={document.pageCount} range={range} from={from} to={to}
-                          busy={busy} highlighted={rangeHighlighted} valid={selectionInfo.valid}
-                          selectedCount={selectionInfo.count} error={selectionInfo.error}
-                          onChangeFrom={setFrom} onChangeTo={setTo}
-                        />
-                      )}
-
-                      {document.chapters && document.chapters.length > 0 && (
-                        <ChaptersSelector
-                          chapters={document.chapters}
-                          range={range}
-                          from={from}
-                          to={to}
-                          disabled={busy}
-                          onSelectionChange={handleChaptersChange}
-                        />
-                      )}
-                    </>
-                  )}
-                </>
-              )}
-
-              {(document.kind === 'pdf' || document.kind === 'image') && (
-                <>
-                  <Button
-                    label={
-                      showPreview
-                        ? document.kind === 'image' ? 'Nascondi anteprima' : 'Nascondi anteprima pagine'
-                        : document.kind === 'image' ? 'Controlla la foto caricata' : 'Controlla le pagine selezionate'
-                    }
-                    secondary={!showPreview}
-                    disabled={busy}
-                    onPress={togglePreview}
-                  />
-                  {showPreview && previewPages.length > 0 && (
-                    <PagePreviewPanel
-                      documentId={document.id}
-                      pages={previewPages}
-                      safeIndex={safeIndex}
-                      currentPage={currentPage}
-                      isValidRange={selectionInfo.valid}
-                      onSelectIndex={setActivePageIndex}
-                      onClose={() => setShowPreview(false)}
-                    />
-                  )}
-                </>
-              )}
-
-              {document.kind !== 'image' && document.kind !== 'audio' && (
-                <>
-                  <Text style={s.subtitle}>03 · Metodo di lettura</Text>
-                  <ReadingMethodSelector
-                    engine={engine as 'native' | 'docling'}
-                    onChange={(value) => dispatch({ type: 'engine', value })}
-                    disabled={busy}
-                    hasDigitalText={document?.hasDigitalText}
-                  />
-                </>
-              )}
-
-              <View style={s.row}>
-                <Button label={busy ? 'Lettura in corso…' : 'Estrai il contenuto'} disabled={busy || ocrBlocked} onPress={extract} />
-                {result && (
-                  <Button label="Torna all'esperienza di studio →" secondary disabled={busy} onPress={() => dispatch({ type: 'step', value: 'study' })} />
-                )}
-              </View>
-              {busy && (
-                <ExtractionProgressCard
-                  engine={engine}
-                  pageCount={document?.pageCount ?? 1}
-                  selectedPagesCount={selectionInfo.count || (document?.pageCount ?? 1)}
-                  onInterrompi={() => interrompiRef.current?.()}
-                />
-              )}
-            </Card>
+            <MaterialAnalysisCard
+              document={document} result={result} ocrAvailable={ocrAvailable} ocrBlocked={ocrBlocked}
+              range={range} from={from} to={to} engine={engine} busy={busy}
+              rangeHighlighted={rangeHighlighted} selectionValid={selectionInfo.valid}
+              selectedCount={selectionInfo.count} selectionError={selectionInfo.error}
+              maxAllowedPages={maxAllowedPages} pageCapApplied={pageCapApplied}
+              selectedExceedsBaseCap={selectedExceedsBaseCap}
+              showPreview={showPreview} previewPages={previewPages}
+              safeIndex={safeIndex} currentPage={currentPage}
+              onSetRange={setRange} onSetFrom={setFrom} onSetTo={setTo}
+              onChaptersChange={handleChaptersChange} onTogglePreview={togglePreview}
+              onSelectPreviewIndex={setActivePageIndex} onClosePreview={() => setShowPreview(false)}
+              onChangeEngine={(value) => dispatch({ type: 'engine', value })}
+              onExtract={extract} onGoToStudy={() => dispatch({ type: 'step', value: 'study' })}
+              onInterrompi={() => interrompiRef.current?.()}
+            />
           )}
         </>
       )}
@@ -377,8 +376,8 @@ export function ImportScreen({
       {step === 'study' && result && (
         <StudyExperienceView
           extraction={result} documentName={document?.name}
-          includeMap={includeMap} includeCourse={includeCourse}
-          includeGamify={includeGamify} includeVoice={includeVoice}
+          includeMap={effMap} includeCourse={includeCourse}
+          includeGamify={effGamify} includeVoice={effVoice}
           examMode={examMode} questionsPerCheck={questionsPerCheck} maxAttempts={maxAttempts}
           passingScoreCheck={passingScoreCheck} passingScoreGate={passingScoreGate}
           onChangeQuestionsPerCheck={(v) => dispatch({ type: 'questionsPerCheck', value: v })}
@@ -387,7 +386,7 @@ export function ImportScreen({
           onBackToMaterial={() => dispatch({ type: 'step', value: 'material' })}
           onBackToConfig={() => dispatch({ type: 'step', value: 'config' })}
           onNavigateDuels={onNavigateDuels} onNavigateReferral={onNavigateReferral}
-          onNavigateGiochi={onNavigateGiochi}
+          onNavigateGiochi={onNavigateGiochi} isAdmin={isAdmin}
         />
       )}
     </View>

@@ -158,8 +158,12 @@ def _percorso_quiz(store_root: str, extraction_id: str) -> str:
     return os.path.join(store_root, f'{extraction_id}.branch-quizzes.json')
 
 
-def leggi_quiz(store_root: str, extraction_id: str) -> list[dict]:
+def leggi_quiz(store_root: str, extraction_id: str, store=None) -> list[dict]:
     """Legge la lista dei quiz di ramo persistiti per l'estrazione specificata."""
+    if store is not None and hasattr(store, 'load'):
+        dati = store.load(extraction_id, 'branch-quizzes.json')
+        if isinstance(dati, list):
+            return dati
     try:
         path = _percorso_quiz(store_root, extraction_id)
         if not os.path.exists(path):
@@ -172,9 +176,16 @@ def leggi_quiz(store_root: str, extraction_id: str) -> list[dict]:
         return []
 
 
-def aggiungi_quiz(store_root: str, extraction_id: str, record: dict) -> None:
+def aggiungi_quiz(store_root: str, extraction_id: str, record: dict, store=None) -> None:
     """Aggiunge atomicamente un record quiz al file branch-quizzes.json dell'estrazione."""
     with _LOCK_QUIZ:
+        if store is not None and hasattr(store, 'save'):
+            esistenti = leggi_quiz(store_root, extraction_id, store=store)
+            qid = record.get('quizId')
+            aggiornati = [q for q in esistenti if q.get('quizId') != qid]
+            aggiornati.append(record)
+            store.save(extraction_id, 'branch-quizzes.json', aggiornati)
+            return
         path = _percorso_quiz(store_root, extraction_id)
         quiz_esistenti = []
         if os.path.exists(path):
@@ -202,14 +213,17 @@ def aggiungi_quiz(store_root: str, extraction_id: str, record: dict) -> None:
         os.replace(tmp_path, path)
 
 
-def elimina_quiz(store_root: str, extraction_id: str, quiz_id: str) -> bool:
+def elimina_quiz(store_root: str, extraction_id: str, quiz_id: str, store=None) -> bool:
     """Rimuove atomicamente un quiz dal file branch-quizzes.json. Restituisce True se eliminato."""
     with _LOCK_QUIZ:
-        path = _percorso_quiz(store_root, extraction_id)
-        quiz_esistenti = leggi_quiz(store_root, extraction_id)
+        quiz_esistenti = leggi_quiz(store_root, extraction_id, store=store)
         filtrati = [q for q in quiz_esistenti if q.get('quizId') != quiz_id]
         if len(filtrati) == len(quiz_esistenti):
             return False
+        if store is not None and hasattr(store, 'save'):
+            store.save(extraction_id, 'branch-quizzes.json', filtrati)
+            return True
+        path = _percorso_quiz(store_root, extraction_id)
 
         tmp_path = f'{path}.{uuid.uuid4().hex}.tmp'
         with open(tmp_path, 'w', encoding='utf-8') as f:

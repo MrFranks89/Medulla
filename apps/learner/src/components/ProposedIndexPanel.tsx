@@ -82,7 +82,7 @@ export function ProposedIndexPanel({
             {totalPages > 0
               ? `${totalPages} ${totalPages === 1 ? 'pagina coperta' : 'pagine coperte'} · `
               : ''}
-            {`${extraction.blocks.length} blocchi totali · ${totalChars.toLocaleString('it-IT')} caratteri`}
+            {`${extraction.blocks.length} ${extraction.blocks.length === 1 ? 'blocco totale' : 'blocchi totali'} · ${totalChars.toLocaleString('it-IT')} caratteri`}
           </Text>
         </View>
 

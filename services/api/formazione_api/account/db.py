@@ -14,19 +14,28 @@ from .db_postgres import (
     applica_migrazioni_postgres,
     open_postgres_db,
 )
+from .migrazioni_006 import SQLITE_MIGRAZIONE_006
+from .migrazioni_007 import SQLITE_MIGRAZIONE_007
+from .migrazioni_008 import SQLITE_MIGRAZIONE_008
+from .migrazioni_009 import SQLITE_MIGRAZIONE_009
+from .migrazioni_010 import SQLITE_MIGRAZIONE_010
 
 _op_errors: list[type[BaseException]] = [sqlite3.OperationalError]
+_int_errors: list[type[BaseException]] = [sqlite3.IntegrityError]
 try:
     import pymysql
     _op_errors.extend([pymysql.err.OperationalError, pymysql.err.ProgrammingError])
+    _int_errors.append(pymysql.err.IntegrityError)
 except ImportError:
     pass
 try:
     import psycopg
     _op_errors.extend([psycopg.OperationalError, psycopg.ProgrammingError])
+    _int_errors.append(psycopg.IntegrityError)
 except ImportError:
     pass
 DB_OPERATIONAL_ERRORS: tuple[type[BaseException], ...] = tuple(_op_errors)
+DB_INTEGRITY_ERRORS: tuple[type[BaseException], ...] = tuple(_int_errors)
 
 
 def get_db_backend() -> str:
@@ -184,6 +193,11 @@ MIGRAZIONI: list[tuple[int, str, str]] = [
     (3, "003_utenti_eliminati", MIGRAZIONE_003),
     (4, "004_corsi_utente_tipo", MIGRAZIONE_004),
     (5, "005_ocr_archivio", MIGRAZIONE_005),
+    (6, "006_commerciale_persistenza_voucher_email", SQLITE_MIGRAZIONE_006),
+    (7, "007_generazione_lease", SQLITE_MIGRAZIONE_007),
+    (8, "008_voucher_v2_e_audit_piano", SQLITE_MIGRAZIONE_008),
+    (9, "009_outbox_lease_e_draft_jobs", SQLITE_MIGRAZIONE_009),
+    (10, "010_allineamento_constraint_voucher_email", SQLITE_MIGRAZIONE_010),
 ]
 
 

@@ -181,4 +181,58 @@ describe('BranchQuizSheet component', () => {
     const passedCourse = onStartPractice.mock.calls[0][0] as Course;
     expect(passedCourse.id).toBe(`practice-${mockQuizResponse.quizId}`);
   });
+
+  test('utente non-admin non vede costi USD, token, budget o provider (preview, cached e limite)', async () => {
+    const publicEstimate: BranchQuizEstimate = {
+      blockIds: ['blk-1'],
+      fitsBudget: true,
+      warnings: [],
+    };
+    const publicCachedQuiz: BranchQuizResponse = {
+      ...mockQuizResponse,
+      costUsd: undefined,
+      crossValidation: undefined,
+      cached: true,
+    };
+    jest.mocked(branchQuizApi.previewBranchQuiz).mockResolvedValue(publicEstimate);
+    jest.mocked(branchQuizApi.generateBranchQuiz).mockResolvedValue(publicCachedQuiz);
+
+    let renderer!: ReactTestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = ReactTestRenderer.create(
+        <BranchQuizSheet
+          extractionId="ext-1"
+          branch={{ id: 'b-1', title: 'Ramo Pubblico' }}
+          treeHash="tree-1"
+          onClose={() => {}}
+          onStartPractice={() => {}}
+        />,
+      );
+    });
+
+    const previewTexts = renderer.root
+      .findAllByType(Text)
+      .map((t) => t.props.children)
+      .flat()
+      .filter((t): t is string => typeof t === 'string')
+      .join(' ');
+    expect(previewTexts).toContain('Quiz pronto da generare su questo ramo.');
+    expect(previewTexts).not.toMatch(/\$|usd|budget|token|costo|groq|anthropic|0\.0000/i);
+
+    const generateBtn = renderer.root
+      .findAllByType(Button)
+      .find((b) => b.props.label === 'Genera il quiz');
+    await act(async () => {
+      generateBtn?.props.onPress();
+    });
+
+    const cachedTexts = renderer.root
+      .findAllByType(Text)
+      .map((t) => t.props.children)
+      .flat()
+      .filter((t): t is string => typeof t === 'string')
+      .join(' ');
+    expect(cachedTexts).toContain('Il quiz è già pronto: puoi iniziarlo subito.');
+    expect(cachedTexts).not.toMatch(/\$|usd|costo|addebitato/i);
+  });
 });

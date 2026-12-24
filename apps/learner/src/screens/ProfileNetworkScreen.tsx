@@ -5,7 +5,9 @@ import { type UtenteVista, type ReferralStato, type DuelloVista } from '@formazi
 import { deleteAccount, getAuthToken, getMe, patchMe, signOut } from '../api/account';
 import { getReferralMe } from '../api/referral';
 import { getDuels } from '../api/duels';
-import { ProfileCard, AuthModal } from '../components/account';
+import { getMyVouchers, type VoucherItem } from '../api/vouchers';
+import { AdBannerPlaceholder, ProfileCard, AuthModal, VouchersCard } from '../components/account';
+import { subscribeAccountDataChanged } from '../state/accountEvents';
 import { ReferralCard, RedeemCodeModal } from '../components/referral';
 import {
   ProDuelGuardCard,
@@ -40,6 +42,7 @@ export function ProfileNetworkScreen({
   const [utente, setUtente] = useState<UtenteVista | null>(null);
   const [referralStato, setReferralStato] = useState<ReferralStato | null>(null);
   const [duelli, setDuelli] = useState<DuelloVista[]>([]);
+  const [vouchers, setVouchers] = useState<VoucherItem[]>([]);
   const [accountState, setAccountState] = useState<AccountLoadState>('loading');
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -71,12 +74,14 @@ export function ProfileNetworkScreen({
       const u = await getMe();
       setUtente(u);
       setAccountState('ready');
-      const [ref, d] = await Promise.all([
+      const [ref, d, v] = await Promise.all([
         getReferralMe().catch(() => null),
         getDuels().catch(() => []),
+        getMyVouchers().catch(() => []),
       ]);
       setReferralStato(ref);
       setDuelli(d);
+      setVouchers(v);
     } catch (err) {
       const stillHasToken = await getAuthToken().catch(() => null);
       const msg = err instanceof Error ? err.message : '';
@@ -97,6 +102,9 @@ export function ProfileNetworkScreen({
 
   useEffect(() => {
     ricaricaDati();
+    return subscribeAccountDataChanged(() => {
+      void ricaricaDati();
+    });
   }, [ricaricaDati]);
 
   const handleTabChange = (t: ProfileTab) => {
@@ -106,7 +114,11 @@ export function ProfileNetworkScreen({
 
   const isAuthenticatedUser =
     accountState === 'ready' && !!utente && (!authRequired || utente.user_id !== 'local');
-  const isPro = isAuthenticatedUser && utente?.piano_effettivo === 'pro';
+  const isPro =
+    isAuthenticatedUser &&
+    (utente?.piano_effettivo === 'pro' ||
+      utente?.piano_effettivo === 'ultra' ||
+      utente?.is_admin === true);
   const loading = accountState === 'loading';
 
   return (
@@ -196,23 +208,34 @@ export function ProfileNetworkScreen({
               onRetry={ricaricaDati}
             />
           ) : (
-            <ProfileCard
-              utente={utente}
-              loading={loading}
-              onOpenAuth={() => setShowAuth(true)}
-              onUpdateName={async (nuovoNome) => {
-                await patchMe({ nome_visualizzato: nuovoNome });
-                await ricaricaDati();
-              }}
-              onLogout={async () => {
-                await signOut();
-                await ricaricaDati();
-              }}
-              onDeleteAccount={async () => {
-                await deleteAccount();
-                await ricaricaDati();
-              }}
-            />
+            <>
+              <ProfileCard
+                utente={utente}
+                loading={loading}
+                onOpenAuth={() => setShowAuth(true)}
+                onUpdateName={async (nuovoNome) => {
+                  await patchMe({ nome_visualizzato: nuovoNome });
+                  await ricaricaDati();
+                }}
+                onLogout={async () => {
+                  await signOut();
+                  await ricaricaDati();
+                }}
+                onDeleteAccount={async () => {
+                  await deleteAccount();
+                  await ricaricaDati();
+                }}
+              />
+              {isAuthenticatedUser && authRequired && (
+                <VouchersCard vouchers={vouchers} onUpdated={ricaricaDati} />
+              )}
+              {isAuthenticatedUser && authRequired && (
+                <AdBannerPlaceholder
+                  piano={utente?.piano_effettivo}
+                  isAdmin={utente?.is_admin === true}
+                />
+              )}
+            </>
           ))}
 
         {activeTab === 'referral' && (

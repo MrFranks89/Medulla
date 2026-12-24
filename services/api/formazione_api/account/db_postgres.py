@@ -6,6 +6,10 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Iterable
 
 from .db_mysql import TABLE_MAP, _replace_placeholders, to_iso_string
+from .migrazioni_006 import TABLE_PK_MAP_006
+from .migrazioni_007 import TABLE_PK_MAP_007
+from .migrazioni_008 import TABLE_PK_MAP_008
+from .migrazioni_009 import TABLE_PK_MAP_009
 from .postgres_pool import (
     PostgresConfig,
     PostgresConnectionPool,
@@ -49,6 +53,10 @@ _TABLE_PK_MAP: dict[str, tuple[str, ...]] = {
     "medulla_email_viste": ("email_norm_hash",),
     "medulla_duelli": ("duello_id",),
     "medulla_duelli_giocate": ("duello_id", "user_id"),
+    **TABLE_PK_MAP_006,
+    **TABLE_PK_MAP_007,
+    **TABLE_PK_MAP_008,
+    **TABLE_PK_MAP_009,
 }
 
 
@@ -153,6 +161,22 @@ class PostgresConnectionAdapter:
         self._broken = False
         self._closed = False
         self.in_transaction = False
+        self._ctx_depth = 0
+
+    def __enter__(self) -> PostgresConnectionAdapter:
+        if not self.in_transaction:
+            self.begin_transaction()
+        self._ctx_depth += 1
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self._ctx_depth = max(0, self._ctx_depth - 1)
+        if self._ctx_depth > 0 or not self.in_transaction:
+            return
+        if exc_type is None:
+            self.commit()
+        else:
+            self.rollback()
 
     def _set_autocommit(self, enabled: bool) -> None:
         ac = getattr(self._conn, "autocommit", None)

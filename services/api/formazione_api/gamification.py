@@ -233,10 +233,18 @@ def percorso_gamification(store_root: str, extraction_id: str, user_id: str = 'l
     return str(root / f'{extraction_id}.gamification.json')
 
 
-def carica_stato(store_root: str, extraction_id: str, user_id: str = 'local') -> GamificationState:
+def carica_stato(store_root: str, extraction_id: str, user_id: str = 'local', store=None) -> GamificationState:
     """Carica lo stato persistito. Se assente, restituisce lo stato iniziale senza scrivere.
     Se il file è corrotto, lo rinomina in .corrotto e riparte dallo stato iniziale.
     """
+    if store is not None and hasattr(store, 'load'):
+        dati = store.load(extraction_id, 'gamification.json')
+        if dati is not None:
+            try:
+                return GamificationState.model_validate(dati)
+            except Exception as err:
+                logger.warning('Stato gamification remoto non valido per %s: %s', extraction_id, err)
+                return stato_iniziale(extraction_id)
     path = percorso_gamification(store_root, extraction_id, user_id=user_id)
     if not os.path.exists(path):
         return stato_iniziale(extraction_id)
@@ -255,8 +263,11 @@ def carica_stato(store_root: str, extraction_id: str, user_id: str = 'local') ->
         return stato_iniziale(extraction_id)
 
 
-def salva_stato(store_root: str, stato: GamificationState, user_id: str = 'local') -> None:
-    """Salva atomicamente lo stato tramite file temporaneo e rename."""
+def salva_stato(store_root: str, stato: GamificationState, user_id: str = 'local', store=None) -> None:
+    """Salva atomicamente lo stato tramite Store persistente o file temporaneo e rename."""
+    if store is not None and hasattr(store, 'save'):
+        store.save(stato.extractionId, 'gamification.json', stato.model_dump(mode='json'))
+        return
     path = percorso_gamification(store_root, stato.extractionId, user_id=user_id)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp_path = f'{path}.{uuid.uuid4().hex}.tmp'

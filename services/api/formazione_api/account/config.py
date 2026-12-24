@@ -30,17 +30,19 @@ def get_supabase_jwks_url() -> str | None:
 
 
 def get_default_piano() -> str:
-    """Restituisce il piano funzioni di default da ambiente ('base' o 'pro')."""
+    """Restituisce il piano funzioni di default da ambiente ('base', 'pro' o 'ultra')."""
     val = os.getenv("PIANO_FUNZIONI", "base").strip().lower()
-    return "pro" if val == "pro" else "base"
+    if val in {"base", "pro", "ultra"}:
+        return val
+    return "base"
 
 
 def get_limite_corsi_default() -> int:
-    """Restituisce il limite di corsi base di default (default 3)."""
+    """Restituisce il limite mensile di corsi base di default (default 1, Parte C1)."""
     try:
-        return int(os.getenv("LIMITE_CORSI_DEFAULT", "3"))
+        return int(os.getenv("LIMITE_CORSI_DEFAULT", os.getenv("BASE_MONTHLY_COURSES", "1")))
     except ValueError:
-        return 3
+        return 1
 
 
 def get_tetto_corsi_extra() -> int:

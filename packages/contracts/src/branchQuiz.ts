@@ -18,12 +18,12 @@ export const BranchQuizCrossValidationSchema = z.object({
 
 export const BranchQuizEstimateSchema = z.object({
   blockIds: z.array(z.string()),
-  estimatedInputTokens: z.number(),
-  estimatedOutputTokens: z.number(),
-  expectedCostUsd: z.string(),
-  maxCostUsd: z.string(),
+  estimatedInputTokens: z.number().optional(),
+  estimatedOutputTokens: z.number().optional(),
+  expectedCostUsd: z.string().optional(),
+  maxCostUsd: z.string().optional(),
   fitsBudget: z.boolean(),
-  remainingBudgetUsd: z.string(),
+  remainingBudgetUsd: z.string().optional(),
   warnings: z.array(z.string()),
   crossValidation: BranchQuizCrossValidationSchema.optional(),
 });
@@ -50,7 +50,7 @@ export const BranchQuizResponseSchema = z.object({
   questions: z.array(QuestionSchema),
   sources: z.array(BranchQuizSourceSchema),
   validation: BranchQuizValidationSchema.optional().nullable(),
-  costUsd: z.string(),
+  costUsd: z.string().optional(),
   warnings: z.array(z.string()),
   createdAt: z.string(),
   cached: z.boolean().optional(),

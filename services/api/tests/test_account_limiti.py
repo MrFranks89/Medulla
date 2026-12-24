@@ -82,13 +82,23 @@ def test_valuta_limite_oltre_con_extra_bloccato():
     assert esito.consentito is False
 
 
-def test_valuta_limite_pro_illimitato_sempre_consentito():
-    u = _utente(piano="pro")
-    esito = valuta_limite(u, corsi_usati=99)
-    assert esito.consentito is True
-    assert esito.limite_base is None
-    assert esito.limite_effettivo is None
-    assert esito.referral_disponibile is False
+def test_valuta_limite_pro_due_al_mese_e_ultra_illimitato():
+    u_pro = _utente(piano="pro")
+    esito_pro_ok = valuta_limite(u_pro, corsi_usati=1)
+    assert esito_pro_ok.consentito is True
+    assert esito_pro_ok.limite_base == 2
+    assert esito_pro_ok.limite_effettivo == 2
+    assert esito_pro_ok.referral_disponibile is False
+
+    esito_pro_bloccato = valuta_limite(u_pro, corsi_usati=2)
+    assert esito_pro_bloccato.consentito is False
+
+    u_ultra = _utente(piano="ultra")
+    esito_ultra = valuta_limite(u_ultra, corsi_usati=99)
+    assert esito_ultra.consentito is True
+    assert esito_ultra.limite_base is None
+    assert esito_ultra.limite_effettivo is None
+    assert esito_ultra.referral_disponibile is False
 
 
 def test_valuta_limite_override_admin_vince_sul_default():
@@ -183,37 +193,29 @@ def test_import_concorrente_con_un_solo_slot_libero_uno_solo_passa(env_b3):
 # ---------------- INTEGRAZIONE HTTP /extract E 403 (C6.4) ----------------
 
 
-def test_import_terzo_corso_ok_quarto_403_con_limite_3(env_b3):
+def test_import_base_un_caricamento_al_mese_poi_403(env_b3):
     client = TestClient(create_app(str(env_b3)))
     t = token_per(UUID_A)
     headers = {"Authorization": f"Bearer {t}"}
 
-    # Carica documento TXT
-    r_up = client.post("/documents", files={"file": ("lezione.txt", b"Contenuto didattico valido.")}, headers=headers)
-    assert r_up.status_code == 201
-    doc_id = r_up.json()["id"]
+    # 1° caricamento Base -> 201 (consuma 1 corso della quota mensile Base)
+    r_up1 = client.post("/documents", files={"file": ("lezione1.txt", b"Contenuto didattico valido.")}, headers=headers)
+    assert r_up1.status_code == 201
+    doc_id = r_up1.json()["id"]
 
-    # 1° corso -> 201
+    # Estrazione sullo stesso documento caricato -> 201 (nessun doppio addebito quota)
     r1 = client.post(f"/documents/{doc_id}/extract", json={"selection": {"mode": "all"}}, headers=headers)
     assert r1.status_code == 201
 
-    # 2° corso (dallo stesso documento, conta 1 in più E14-3) -> 201
-    r2 = client.post(f"/documents/{doc_id}/extract", json={"selection": {"mode": "all"}}, headers=headers)
-    assert r2.status_code == 201
-
-    # 3° corso -> 201 (esattamente al limite di 3)
-    r3 = client.post(f"/documents/{doc_id}/extract", json={"selection": {"mode": "all"}}, headers=headers)
-    assert r3.status_code == 201
-
-    # 4° corso -> 403 COURSE_LIMIT_REACHED
-    r4 = client.post(f"/documents/{doc_id}/extract", json={"selection": {"mode": "all"}}, headers=headers)
-    assert r4.status_code == 403
-    det = r4.json()["detail"]
+    # 2° caricamento Base nello stesso mese -> 403 COURSE_LIMIT_REACHED prima di avviare upload
+    r_up2 = client.post("/documents", files={"file": ("lezione2.txt", b"Secondo documento.")}, headers=headers)
+    assert r_up2.status_code == 403
+    det = r_up2.json()["detail"]
     assert det["code"] == "COURSE_LIMIT_REACHED"
-    assert det["limite_base"] == 3
+    assert det["limite_base"] == 1
     assert det["corsi_extra_referral"] == 0
-    assert det["limite_effettivo"] == 3
-    assert det["corsi_usati"] == 3
+    assert det["limite_effettivo"] == 1
+    assert det["corsi_usati"] == 1
     assert det["piano"] == "base"
     assert det["referral_disponibile"] is True
 
@@ -230,11 +232,8 @@ def test_controllo_limite_avviene_prima_di_ogni_chiamata_llm(env_b3):
     conn.close()
 
     r_up = client.post("/documents", files={"file": ("nota.txt", b"Testo")}, headers=headers)
-    doc_id = r_up.json()["id"]
-
-    resp = client.post(f"/documents/{doc_id}/extract", json={"selection": {"mode": "all"}}, headers=headers)
-    assert resp.status_code == 403
-    assert resp.json()["detail"]["code"] == "COURSE_LIMIT_REACHED"
+    assert r_up.status_code == 403
+    assert r_up.json()["detail"]["code"] == "COURSE_LIMIT_REACHED"
 
 
 def test_rami_quiz_e_concept_non_consumano_slot(env_b3):

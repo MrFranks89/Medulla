@@ -21,7 +21,7 @@ export const VoiceRecallResponseSchema = z.object({
   missing: z.array(z.string()),
   advice: z.string(),
   warnings: z.array(z.string()),
-  costUsd: z.string(),
+  costUsd: z.string().optional(),
   inputTipo: z.enum(['audio', 'testo']),
   durataSecondi: z.number().nullable().optional(),
   scope: VoiceRecallScopeSchema,
@@ -40,12 +40,12 @@ export type VoiceRecallPreviewRequest = z.infer<typeof VoiceRecallPreviewRequest
 
 export const VoiceRecallEstimateSchema = z.object({
   blockIds: z.array(z.string()),
-  costoTrascrizioneUsd: z.string(),
-  costoValutazioneMaxUsd: z.string(),
-  maxCostUsd: z.string(),
+  costoTrascrizioneUsd: z.string().optional(),
+  costoValutazioneMaxUsd: z.string().optional(),
+  maxCostUsd: z.string().optional(),
   fitsBudget: z.boolean(),
-  remainingBudgetUsd: z.string(),
-  valutatore: z.object({ enabled: z.boolean(), provider: z.string().nullable() }),
+  remainingBudgetUsd: z.string().optional(),
+  valutatore: z.object({ enabled: z.boolean(), provider: z.string().nullable() }).optional(),
   warnings: z.array(z.string()),
 });
 export type VoiceRecallEstimate = z.infer<typeof VoiceRecallEstimateSchema>;

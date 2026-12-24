@@ -10,6 +10,8 @@
   "scripts": {
     "test": "vitest run && npm run test:ui",
     "test:ui": "jest --config packages/civis-ui/jest.config.js && jest --config apps/learner/jest.config.js",
+    "test:e2e": "playwright test --config e2e/playwright.config.ts",
+    "test:e2e:install": "playwright install chromium",
     "test:watch": "vitest",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -23,6 +25,7 @@
     "export:all": "npm run export:all --workspace @formazione/learner"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "26.6.5",
     "prettier": "3.9.10",
     "typescript": "7.0.2",

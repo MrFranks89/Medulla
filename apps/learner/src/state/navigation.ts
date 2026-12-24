@@ -19,10 +19,13 @@ export type NavigationAction =
   | { type: 'openCourse'; draft: Draft }
   | { type: 'imported'; course: Course }
   | { type: 'practice'; course: Course }
-  | { type: 'demo' };
+  | { type: 'demo' }
+  | { type: 'reset' };
 
 export function navigate(state: Navigation, action: NavigationAction): Navigation {
   switch (action.type) {
+    case 'reset':
+      return { ...initialNavigation };
     case 'screen':
       return { ...state, screen: action.screen };
     case 'profile':

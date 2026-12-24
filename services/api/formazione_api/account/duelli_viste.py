@@ -6,6 +6,8 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+from typing import Any
+
 from .duelli_modelli import DuelloVista, EsitoDuello
 from .duelli_regole import stato_effettivo
 from .referral_regole import maschera_nome_o_iniziali
@@ -19,42 +21,66 @@ def accredita_xp_duello(
     duello_id: str,
     user_id: str,
     xp: int,
+    *,
+    user_store: Any = None,
 ) -> None:
-    """Hook di integrazione XP gamification idempotente (V-7). Non blocca mai."""
-    if xp <= 0 or not store_root:
+    """Hook di integrazione XP gamification idempotente e isolato per utente (V-7). Non blocca mai."""
+    if xp <= 0 or (not store_root and user_store is None):
         return
     try:
-        from ..gamification_storage import carica_stato, salva_stato
+        from ..gamification import EventoElaborato, carica_stato, salva_stato
+
         event_id = f"duello:{duello_id}:{user_id}"
-        stato = carica_stato(store_root, extraction_id)
-        if event_id in stato.eventiElaborati:
+        base_root = str(getattr(user_store, "base_root", None) or store_root)
+        stato = carica_stato(base_root, extraction_id, user_id=user_id, store=user_store)
+        if any(ev.eventId == event_id for ev in stato.eventiElaborati):
             return
-        stato.eventiElaborati.append(event_id)
-        stato.xpTotali += xp
-        salva_stato(store_root, stato)
+        stato.eventiElaborati.append(EventoElaborato(eventId=event_id, tipo="duello", xp=xp))
+        stato.xp += xp
+        salva_stato(base_root, stato, user_id=user_id, store=user_store)
         logger.info("XP duello accreditati: user=%s xp=%d extraction=%s", user_id, xp, extraction_id)
     except Exception as exc:
         logger.info("Hook gamification duello non applicato: %s", exc)
 
 
-def distribuisci_xp_esito(store_root: Path | None, d_row: sqlite3.Row, esito: EsitoDuello) -> None:
-    """Distribuisce gli XP di vittoria/pareggio/sconfitta/forfait per il duello."""
+def distribuisci_xp_esito(
+    store_root: Path | None,
+    d_row: sqlite3.Row,
+    esito: EsitoDuello,
+    *,
+    current_user_id: str | None = None,
+    user_store: Any = None,
+) -> None:
+    """Distribuisce gli XP del duello; se current_user_id è fornito, scrive solo sul suo store isolato."""
     c_id = d_row["creatore_id"]
     a_id = d_row["avversario_id"]
     ext_id = d_row["extraction_id"]
     duello_id = d_row["duello_id"]
 
+    assegnazioni: list[tuple[str, int]] = []
     if esito.motivo == "PAREGGIO":
-        accredita_xp_duello(store_root, ext_id, duello_id, c_id, 15)
+        assegnazioni.append((c_id, 15))
         if a_id:
-            accredita_xp_duello(store_root, ext_id, duello_id, a_id, 15)
+            assegnazioni.append((a_id, 15))
     elif esito.motivo in ("PUNTEGGIO", "TEMPO", "FORFAIT"):
         vincitore = esito.vincitore_id
         perdente = a_id if vincitore == c_id else c_id
         if vincitore:
-            accredita_xp_duello(store_root, ext_id, duello_id, vincitore, 30)
+            assegnazioni.append((vincitore, 30))
         if perdente and esito.motivo != "FORFAIT":
-            accredita_xp_duello(store_root, ext_id, duello_id, perdente, 5)
+            assegnazioni.append((perdente, 5))
+
+    for uid, xp in assegnazioni:
+        if current_user_id is not None and uid != current_user_id:
+            continue
+        accredita_xp_duello(
+            store_root,
+            ext_id,
+            duello_id,
+            uid,
+            xp,
+            user_store=user_store if (current_user_id is None or uid == current_user_id) else None,
+        )
 
 
 def ottieni_vista_duello(conn: sqlite3.Connection, duello_id: str, user_id: str) -> DuelloVista:

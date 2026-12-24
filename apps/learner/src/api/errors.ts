@@ -22,6 +22,9 @@ export function apiErrorCode(payload: unknown): string | null {
 /** Blocchi salvati di una generazione interrotta (services/api, ripresa_generazione.py). */
 export type BlocchiSalvati = { salvati: number; totali: number };
 
+/** Finestra di attesa (Retry-After) restituita dal server in caso di 429 / cooldown. */
+export type AttesaRipresa = { retryAfterSeconds: number; resumeAt: string };
+
 /** `detail.savedChunks` e `detail.totalChunks` della risposta d'errore di POST /extractions/{id}/generate,
  * presenti quando fallisce un blocco; null se mancano o non sono coerenti. */
 export function blocchiSalvati(payload: unknown): BlocchiSalvati | null {
@@ -36,14 +39,42 @@ export function blocchiSalvati(payload: unknown): BlocchiSalvati | null {
   return { salvati, totali };
 }
 
-/** Errore della generazione con i blocchi salvati per la ripresa, se il server li indica. */
+/** `detail.retryAfterSeconds` e `detail.resumeAt` della risposta d'errore, solo se presenti e validi. */
+export function attesaRipresa(payload: unknown): AttesaRipresa | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const detail = (payload as { detail?: unknown }).detail;
+  if (!detail || typeof detail !== 'object') return null;
+  const { retryAfterSeconds, resumeAt } = detail as {
+    retryAfterSeconds?: unknown;
+    resumeAt?: unknown;
+  };
+  if (
+    typeof retryAfterSeconds !== 'number' ||
+    !Number.isFinite(retryAfterSeconds) ||
+    retryAfterSeconds <= 0 ||
+    typeof resumeAt !== 'string' ||
+    !resumeAt.trim()
+  ) {
+    return null;
+  }
+  return { retryAfterSeconds: Math.ceil(retryAfterSeconds), resumeAt: resumeAt.trim() };
+}
+
+/** Errore della generazione con i blocchi salvati e l'eventuale finestra di attesa indicata dal server. */
 export class ErroreGenerazione extends Error {
   readonly ripresa: BlocchiSalvati | null;
   readonly codice: string | null;
-  constructor(message: string, ripresa: BlocchiSalvati | null, codice: string | null = null) {
+  readonly attesa: AttesaRipresa | null;
+  constructor(
+    message: string,
+    ripresa: BlocchiSalvati | null,
+    codice: string | null = null,
+    attesa: AttesaRipresa | null = null,
+  ) {
     super(message);
     this.name = 'ErroreGenerazione';
     this.ripresa = ripresa;
     this.codice = codice;
+    this.attesa = attesa;
   }
 }

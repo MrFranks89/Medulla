@@ -61,3 +61,17 @@ test('«Continua →» chiama onNext', () => {
   expect(onNext).toHaveBeenCalledTimes(1);
   act(() => tree.unmount());
 });
+
+test('supporta nextLabel e nextDisabled opzionali (M1 regressione Medulla)', () => {
+  const onNext = jest.fn();
+  let tree!: ReactTestRenderer.ReactTestRenderer;
+  act(() => {
+    tree = ReactTestRenderer.create(
+      <SlideStep step={STEP} onNext={onNext} moduleColor="#356b2c" onTesti={jest.fn()} nextLabel="Fine modulo →" nextDisabled />,
+    );
+  });
+  const btn = tree.root.findAllByType(Btn).find(b => b.props.label === 'Fine modulo →');
+  expect(btn).toBeDefined();
+  expect(btn?.props.disabled).toBe(true);
+  act(() => tree.unmount());
+});

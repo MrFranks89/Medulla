@@ -64,6 +64,33 @@ describe('VoiceRecall Contracts', () => {
     const parsed = VoiceRecallEstimateSchema.parse(est);
     expect(parsed.fitsBudget).toBe(true);
     expect(parsed.maxCostUsd).toBe('0.0035');
-    expect(parsed.valutatore.enabled).toBe(true);
+    expect(parsed.valutatore?.enabled).toBe(true);
+  });
+
+  it('valida payload pubblici non-admin senza costi USD o provider', () => {
+    const pubEst = VoiceRecallEstimateSchema.parse({
+      blockIds: ['b1'],
+      fitsBudget: true,
+      warnings: [],
+    });
+    expect(pubEst.fitsBudget).toBe(true);
+    expect(pubEst.maxCostUsd).toBeUndefined();
+    expect(pubEst.costoTrascrizioneUsd).toBeUndefined();
+    expect(pubEst.valutatore).toBeUndefined();
+
+    const pubRes = VoiceRecallResponseSchema.parse({
+      transcript: 'Esposizione completa del concetto economico.',
+      score: 88,
+      covered: ['Scarsità'],
+      missing: [],
+      advice: 'Ottima esposizione.',
+      warnings: [],
+      inputTipo: 'testo',
+      scope: { branchId: 'branch-1', nodeId: 'node-1-1' },
+      valutazione: { modalita: 'ibrida', scoreCopertura: 100, scoreLLM: 85 },
+      fonti: ['b1'],
+    });
+    expect(pubRes.costUsd).toBeUndefined();
+    expect(pubRes.valutazione.provider).toBeUndefined();
   });
 });

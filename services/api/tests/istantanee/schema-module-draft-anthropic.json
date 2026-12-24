@@ -23,8 +23,8 @@
             },
             "prompt": {
               "type": "string",
-              "title": "Prompt",
-              "description": "{minLength: 1}"
+              "description": "Testo obbligatorio della domanda, mai vuoto né soli spazi, in tutti i tipi.\n\n{minLength: 1}",
+              "title": "Prompt"
             },
             "situation": {
               "type": "string",

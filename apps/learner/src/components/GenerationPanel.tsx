@@ -18,20 +18,22 @@ import {
   type Draft,
   type DraftUsage,
 } from '../api/generation';
-import { ErroreGenerazione, type BlocchiSalvati } from '../api/errors';
+import { ErroreGenerazione, type AttesaRipresa, type BlocchiSalvati } from '../api/errors';
 import { eInterruzione, useOperazioneInterrompibile } from './operazioni/OperazioneInterrompibile';
+import { GenerationStatusBanner } from './generation/GenerationStatusBanner';
 import { SelettoreDomandeVerifica } from './generation/SelettoreDomandeVerifica';
 import {
   erroreRegoleVerifica,
   etichettaGenerazione,
   messaggioConfigurazione,
+  secondiAttesaResidui,
   statoRipresa,
   testoEsclusione,
   testoPagineNonLette,
   testoPreventivo,
-  testoRipresa,
 } from '../state/generazione';
 import { seguiImpostazioni } from '../state/impostazioni';
+import { notifyAccountDataChanged } from '../state/accountEvents';
 import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
 import type { Extraction } from '../api/documents';
 import { Button, Notice, useUiStyles, colors } from './ui';
@@ -58,6 +60,7 @@ export function GenerationPanel({
   maxAttempts,
   onChangeQuestionsPerCheck,
   defaultTitle,
+  isAdmin = false,
 }: {
   extraction: Extraction;
   onDraft: (draft: Draft) => void;
@@ -70,6 +73,7 @@ export function GenerationPanel({
   maxAttempts?: number | null;
   onChangeQuestionsPerCheck?: (val: 1 | 2 | 3) => void;
   defaultTitle?: string | null;
+  isAdmin?: boolean;
 }) {
   const C = usePalette(), { dark } = useTheme(), s = useUiStyles();
   const [config, setConfig] = useState<GenerationConfig | null>(null);
@@ -92,16 +96,16 @@ export function GenerationPanel({
   const [internalEscluse, setInternalEscluse] = useState<number[]>([]);
   // Token davvero spesi dall'ultima generazione riuscita (contatore del pannello di sviluppo).
   const [spesi, setSpesi] = useState<DraftUsage | null>(null);
-  // Esito dell'ultima generazione fallita: tenuto a parte da `error`, che refresh() azzera.
-  const [fallita, setFallita] = useState<{ messaggio: string; ripresa: BlocchiSalvati | null } | null>(
-    null,
-  );
-  // Interruzione e conflitto tra operazioni lunghe (richiesta del committente del 21 dicembre 2026).
+  const [fallita, setFallita] = useState<{
+    messaggio: string;
+    ripresa: BlocchiSalvati | null;
+    attesa?: AttesaRipresa | null;
+  } | null>(null);
+  const [adessoMs, setAdessoMs] = useState(() => Date.now());
   const { esegui, elementoConflitto } = useOperazioneInterrompibile();
   const interrompiRef = useRef<(() => void) | null>(null);
   const [conflittoServer, setConflittoServer] = useState(false);
 
-  // Pagine escluse: da prop se fornite, altrimenti fallback allo stato locale.
   const escluse = excludedPages !== undefined ? excludedPages : internalEscluse;
   const escluseRef = useRef<number[]>(escluse);
   escluseRef.current = escluse;
@@ -109,7 +113,21 @@ export function GenerationPanel({
   const nonLette = estimate?.unreadPages ?? [];
   const preventivo = testoPreventivo(estimate);
   const ripresa = statoRipresa(fallita?.ripresa ?? null, estimate);
+  const resumeAt = estimate?.resumeAt ?? fallita?.attesa?.resumeAt ?? null;
+  const secondiAttesa = secondiAttesaResidui(resumeAt, adessoMs);
   const alive = useRef(true);
+
+  // Countdown locale leggero (nessun polling al server) finché resta un'attesa Retry-After attiva.
+  useEffect(() => {
+    if (!resumeAt || secondiAttesaResidui(resumeAt) <= 0) return;
+    setAdessoMs(Date.now());
+    const id = setInterval(() => {
+      const now = Date.now();
+      setAdessoMs(now);
+      if (secondiAttesaResidui(resumeAt, now) <= 0) clearInterval(id);
+    }, 1000);
+    return () => clearInterval(id);
+  }, [resumeAt]);
 
   async function refresh(targetPages?: number[]) {
     const pages = Array.isArray(targetPages) ? targetPages : escluseRef.current;
@@ -184,6 +202,7 @@ export function GenerationPanel({
           );
           if (alive.current) {
             setSpesi(draft.usage ?? null);
+            notifyAccountDataChanged();
             onDraft(draft);
           }
         } catch (e) {
@@ -194,12 +213,12 @@ export function GenerationPanel({
               ripresa: null,
             });
           } else if (e instanceof ErroreGenerazione && e.codice === 'generation_in_progress') {
-            // Un'altra scheda o dispositivo sta generando: il semaforo del server la protegge.
             setConflittoServer(true);
           } else {
             setFallita({
               messaggio: e instanceof Error ? e.message : 'Generazione non riuscita.',
               ripresa: e instanceof ErroreGenerazione ? e.ripresa : null,
+              attesa: e instanceof ErroreGenerazione ? e.attesa : null,
             });
           }
           // Preventivo riletto: dopo un blocco fallito conta solo i blocchi mancanti.
@@ -215,6 +234,7 @@ export function GenerationPanel({
 
   const disabledGenerate =
     busy ||
+    secondiAttesa > 0 ||
     extraction.blocks.length === 0 ||
     !config?.configured ||
     preventivo.bloccante ||
@@ -229,7 +249,7 @@ export function GenerationPanel({
       {!config?.configured ? (
         <Notice text={messaggioConfigurazione(config)} />
       ) : (
-        <EstimateCard config={config} estimate={estimate} preventivo={preventivo} />
+        <EstimateCard config={config} estimate={estimate} preventivo={preventivo} isAdmin={isAdmin} />
       )}
 
       {nonLette.length > 0 && (
@@ -283,36 +303,27 @@ export function GenerationPanel({
         <Text style={s.body}>Ho verificato il testo estratto e gli avvisi</Text>
       </View>
 
-      {!!error && <Notice text={error} error />}
-      {!!fallita && <Notice text={fallita.messaggio} error />}
-      {!!ripresa && <Notice text={testoRipresa(ripresa)} />}
+      <GenerationStatusBanner
+        error={error}
+        fallitaMessaggio={fallita?.messaggio ?? null}
+        resumeAt={resumeAt}
+        secondiAttesa={secondiAttesa}
+        ripresa={ripresa}
+        conflittoServer={conflittoServer}
+        onTerminateAndStart={() => {
+          setConflittoServer(false);
+          void cancelGeneration(extraction.id).then(() => generate());
+        }}
+        onDismissConflict={() => setConflittoServer(false)}
+      />
 
       <SelettoreDomandeVerifica value={questionsPerCheck} onChange={setQuestionsPerCheck} disabled={busy} />
       {!!erroreSoglie && <Notice text={erroreSoglie} error />}
 
-      {conflittoServer && (
-        <>
-          <Notice
-            error
-            text="Sul server è già in corso un'altra generazione (magari da un'altra scheda o dispositivo). Puoi terminarla e avviare questa, oppure attendere che finisca."
-          />
-          <View style={s.row}>
-            <Button
-              label="Termina quella in corso e avvia questa"
-              onPress={() => {
-                setConflittoServer(false);
-                void cancelGeneration(extraction.id).then(() => generate());
-              }}
-            />
-            <Button label="Attendi che finisca" secondary onPress={() => setConflittoServer(false)} />
-          </View>
-        </>
-      )}
-
       <View style={localStyles.actionsRow}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={etichettaGenerazione(busy, ripresa)}
+          accessibilityLabel={etichettaGenerazione(busy, ripresa, secondiAttesa)}
           accessibilityState={{ disabled: disabledGenerate, busy }}
           disabled={disabledGenerate}
           onPress={() => generate()}
@@ -324,7 +335,9 @@ export function GenerationPanel({
           ]}
         >
           {busy && <ActivityIndicator color="white" size="small" style={{ marginRight: 8 }} />}
-          <Text style={localStyles.primaryBtnText}>{etichettaGenerazione(busy, ripresa)}</Text>
+          <Text style={localStyles.primaryBtnText}>
+            {etichettaGenerazione(busy, ripresa, secondiAttesa)}
+          </Text>
         </Pressable>
         {busy && (
           <Button
@@ -344,7 +357,7 @@ export function GenerationPanel({
       </View>
       {elementoConflitto}
 
-      <RiquadriSviluppo estimate={estimate} spesi={spesi} />
+      {isAdmin && <RiquadriSviluppo estimate={estimate} spesi={spesi} />}
 
       <Text style={s.muted}>
         La generazione può richiedere alcuni minuti. Il corso sarà salvato nel tuo account.
@@ -354,29 +367,11 @@ export function GenerationPanel({
 }
 
 const localStyles = StyleSheet.create({
-  inputWrapper: {
-    gap: 6,
-  },
-  inputLabelRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  inputLabel: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: colors.navy,
-  },
-  inputHint: {
-    fontSize: 12,
-    color: colors.muted,
-  },
-  actionsRow: {
-    flexDirection: 'row',
-    gap: 12,
-    flexWrap: 'wrap',
-    alignItems: 'center',
-  },
+  inputWrapper: { gap: 6 },
+  inputLabelRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  inputLabel: { fontSize: 15, fontWeight: '600', color: colors.navy },
+  inputHint: { fontSize: 12, color: colors.muted },
+  actionsRow: { flexDirection: 'row', gap: 12, flexWrap: 'wrap', alignItems: 'center' },
   primaryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -386,15 +381,7 @@ const localStyles = StyleSheet.create({
     paddingVertical: 14,
     borderRadius: 12,
   },
-  primaryBtnDisabled: {
-    opacity: 0.45,
-  },
-  primaryBtnPressed: {
-    opacity: 0.8,
-  },
-  primaryBtnText: {
-    color: 'white',
-    fontWeight: '700',
-    fontSize: 15,
-  },
+  primaryBtnDisabled: { opacity: 0.45 },
+  primaryBtnPressed: { opacity: 0.8 },
+  primaryBtnText: { color: 'white', fontWeight: '700', fontSize: 15 },
 });

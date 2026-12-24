@@ -68,4 +68,22 @@ describe('EstimateCard messaggi refusal (Ordine 17 Blocco C)', () => {
     expect(text).toContain('La generazione non è disponibile al momento: riprova più tardi.');
     expect(text).not.toMatch(/USD|4\.95|5\.00|\$/i);
   });
+
+  test('A6: gestisce singolare (Fino a 1 blocco) e plurale (Fino a 3 blocchi)', () => {
+    const est1: GenerationEstimate = { available: true, allowed: true, chunks: 1 };
+    const est3: GenerationEstimate = { available: true, allowed: true, chunks: 3 };
+    let r1!: ReactTestRenderer.ReactTestRenderer;
+    let r3!: ReactTestRenderer.ReactTestRenderer;
+    act(() => {
+      r1 = ReactTestRenderer.create(
+        <EstimateCard config={config} estimate={est1} preventivo={testoPreventivo(est1)} />,
+      );
+      r3 = ReactTestRenderer.create(
+        <EstimateCard config={config} estimate={est3} preventivo={testoPreventivo(est3)} />,
+      );
+    });
+    expect(readText(r1)).toContain('Fino a 1 blocco');
+    expect(readText(r1)).not.toContain('Fino a 1 blocchi');
+    expect(readText(r3)).toContain('Fino a 3 blocchi');
+  });
 });

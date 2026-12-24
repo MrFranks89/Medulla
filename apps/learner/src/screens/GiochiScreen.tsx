@@ -1,8 +1,11 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
+import { permessiPerPiano, type UtenteVista } from '@formazione/contracts';
+import { getMe } from '../api/account';
 import { GamificationCard } from '../components/GamificationCard';
 import { VoiceRecallCard } from '../components/VoiceRecallCard';
+import { AdBannerPlaceholder } from '../components/account';
 import { Button, Card, colors } from '../components/ui';
 import { useAuthConfig } from '../state/AuthConfigContext';
 import { useGiochiState } from '../state/useGiochiState';
@@ -21,6 +24,21 @@ export function GiochiScreen({
   const C = usePalette(),
     { dark } = useTheme();
   const { authRequired } = useAuthConfig();
+  const [utente, setUtente] = useState<UtenteVista | null>(null);
+  useEffect(() => {
+    if (!authRequired || typeof getMe !== 'function') return;
+    Promise.resolve(getMe())
+      .then((u) => {
+        if (u) setUtente(u);
+      })
+      .catch(() => {});
+  }, [authRequired]);
+  const isAdmin = utente?.is_admin === true;
+  const piano = utente?.piano_effettivo ?? 'base';
+  const permessi = authRequired && utente
+    ? (utente.permessi ?? permessiPerPiano(piano, isAdmin))
+    : null;
+  const ultraLocked = permessi !== null && !permessi.ripasso_dinamico_sfida;
   const {
     courses,
     playableCourses,
@@ -55,7 +73,22 @@ export function GiochiScreen({
         </Text>
       </View>
 
-      {loadingCourses ? (
+      {ultraLocked ? (
+        <Card>
+          <View style={styles.emptyBox}>
+            <Text style={styles.emptyIcon}>🔒</Text>
+            <Text style={[styles.emptyTitle, dark && { color: C.text }]}>
+              Funzioni riservate al piano Ultra
+            </Text>
+            <Text style={[styles.emptyDesc, dark && { color: C.textMuted }]}>
+              Ripasso dinamico, sfida a tempo e ripetizione a voce sono inclusi nel piano Ultra.
+            </Text>
+            {onNavigateMaterials && (
+              <Button label="Torna ai Materiali" onPress={onNavigateMaterials} />
+            )}
+          </View>
+        </Card>
+      ) : loadingCourses ? (
         <Card>
           <View style={styles.centerBox}>
             <ActivityIndicator color={dark ? '#60a5fa' : '#4f46e5'} />
@@ -148,6 +181,9 @@ export function GiochiScreen({
             </>
           )}
         </>
+      )}
+      {authRequired && utente && (
+        <AdBannerPlaceholder piano={utente.piano_effettivo} isAdmin={isAdmin} />
       )}
     </View>
   );

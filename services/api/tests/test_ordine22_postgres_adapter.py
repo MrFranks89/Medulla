@@ -84,6 +84,13 @@ class _MockPsycopgCursor:
         return out
 
     def execute(self, sql: str, params=None):
+        stripped = sql.strip().upper()
+        if (
+            stripped.startswith("DO $$")
+            or ("ALTER TABLE" in stripped and ("ADD CONSTRAINT" in stripped or "DROP CONSTRAINT" in stripped or "ALTER COLUMN" in stripped))
+        ):
+            self.rowcount = 0
+            return
         adapted = self._adapt_sql(sql)
         if params is None:
             self._cur.execute(adapted)

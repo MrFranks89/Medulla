@@ -4,6 +4,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from .migrazioni_006 import POSTGRES_MIGRAZIONE_006
+from .migrazioni_007 import POSTGRES_MIGRAZIONE_007
+from .migrazioni_008 import POSTGRES_MIGRAZIONE_008
+from .migrazioni_009 import POSTGRES_MIGRAZIONE_009
+from .migrazioni_010 import POSTGRES_MIGRAZIONE_010
+
 POSTGRES_MIGRAZIONE_001: list[str] = [
     """
     CREATE TABLE IF NOT EXISTS medulla_utenti (
@@ -154,6 +160,11 @@ POSTGRES_MIGRAZIONI: list[tuple[int, str, list[str]]] = [
     (3, "003_utenti_eliminati", POSTGRES_MIGRAZIONE_003),
     (4, "004_corsi_utente_tipo", POSTGRES_MIGRAZIONE_004),
     (5, "005_ocr_archivio", POSTGRES_MIGRAZIONE_005),
+    (6, "006_commerciale_persistenza_voucher_email", POSTGRES_MIGRAZIONE_006),
+    (7, "007_generazione_lease", POSTGRES_MIGRAZIONE_007),
+    (8, "008_voucher_v2_e_audit_piano", POSTGRES_MIGRAZIONE_008),
+    (9, "009_outbox_lease_e_draft_jobs", POSTGRES_MIGRAZIONE_009),
+    (10, "010_allineamento_constraint_voucher_email", POSTGRES_MIGRAZIONE_010),
 ]
 
 

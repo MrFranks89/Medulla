@@ -1,16 +1,9 @@
 """Tetto di spesa della generazione dall'app: preventivo, limiti del server e registro cumulativo.
 
-Il preventivo è quello dello strumento di misura, non una copia: stessa pianificazione dei blocchi
-(measurement.preventivo.pianifica), stesso limite superiore per blocco con la quota per chiamata
-misurata (preventivo_corsa), stessi prezzi (measurement.prezzi, formazione_api/config/prezzi.json).
-Anche il registro e l'arresto a metà generazione sono quelli della misura (measurement.guardia):
-limite del blocco prenotato prima della chiamata, costo effettivo registrato dopo, generazioni
-fallite comprese. Cambiano il file del registro e la regolazione: dopo ogni chiamata completata con
-i contatori del fornitore la prenotazione del blocco è sostituita da un importo regolato
-(importo_regolato), che resta un maggiorante della spesa reale.
-
-Una sola funzione, `valuta`, decide sia ciò che il pannello mostra sia ciò che la rotta applica.
-"""
+Usa la stessa pianificazione e guardia di measurement (preventivo, prezzi, registro).
+Dopo ogni chiamata completata con contatori del fornitore sostituisce la prenotazione con
+`importo_regolato`. Una sola funzione `valuta` decide sia il pannello sia la rotta."""
+from contextlib import ExitStack
 import os
 import threading
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
@@ -18,6 +11,7 @@ from pathlib import Path
 
 from .generation import GenerationError, generate
 from .generation.causa import oscura
+from .generation.coordinatore import GenerationLeaseConflict, acquisisci_lease_generazione, get_max_concurrent_jobs
 from .generation.selection import FORNITORI, config_status, create_provider, selected_name
 from .generation.validazione import create_validator
 from .confronto_costi import costi_confronto
@@ -27,14 +21,9 @@ from .measurement.prezzi import PREZZI, Prezzo, PrezzoMancante, carica, prezzo
 from .ripresa_generazione import Ripresa, impronta_comune
 from .account.percorsi import radice_utente
 
-# Unico punto dei valori predefiniti, in USD; documentati in docs/GENERAZIONE.md e restituiti da
-# GET /generation/config (campo `spending`).
 PREDEFINITI = {'GENERATION_MAX_USD_PER_COURSE': Decimal('0.50'), 'GENERATION_BUDGET_USD': Decimal('5.00')}
-
 NOME_REGISTRO = 'registro-spesa-app.json'
-
-# Una generazione alla volta per processo: il registro è riletto prima di ogni blocco, ma due
-# generazioni simultanee potrebbero leggere la stessa spesa e superare insieme il tetto.
+SOGLIA_BLOCCHI_LUNGA = 6
 GENERAZIONE_IN_CORSO = threading.Lock()
 
 
@@ -67,9 +56,7 @@ def limiti_configurati() -> dict[str, Decimal]:
 
 
 def importo_regolato(usage: dict | None, limite: pv.LimiteBlocco, listino: Prezzo) -> Decimal | None:
-    """Maggiorante della spesa reale di un blocco completato, al posto del suo limite prenotato.
-    Include l'ultimo tentativo alle tariffe del preventivo e i tentativi precedenti (retriesTaken)
-    calcolati al limite per tentativo del preventivo. Contatori assenti o oltre soglia -> None."""
+    """Maggiorante della spesa reale di un blocco completato, al posto del suo limite prenotato."""
     if not usage:
         return None
     entrata, uscita = usage.get('inputTokens'), usage.get('outputTokens')
@@ -77,17 +64,13 @@ def importo_regolato(usage: dict | None, limite: pv.LimiteBlocco, listino: Prezz
         return None
     if entrata > limite.ingresso_massimo_per_tentativo or uscita > limite.uscita_massima:
         return None
-    # Tentativi precedenti: quelli davvero inviati, se il fornitore li dichiara (`retriesTaken`, letto da
-    # `retries_taken` della risposta grezza dello SDK, generation/telemetry.chiama_con_tentativi);
-    # altrimenti tutti quelli possibili (limite.tentativi - 1 = MAX_RETRIES). Un valore non intero o
-    # fuori da 0..MAX_RETRIES smentisce il maggiorante → None, resta il prenotato.
     ripetuti = usage.get('retriesTaken')
     if ripetuti is None:
         ripetuti = limite.tentativi - 1
     elif type(ripetuti) is not int or not 0 <= ripetuti <= limite.tentativi - 1:
         return None
     ultimo = pv.costo_tentativo(entrata, uscita, listino)
-    precedenti = pv.costo_tentativo(limite.ingresso_massimo_per_tentativo, limite.uscita_massima, listino)         * ripetuti
+    precedenti = pv.costo_tentativo(limite.ingresso_massimo_per_tentativo, limite.uscita_massima, listino) * ripetuti
     return ultimo + precedenti
 
 
@@ -96,9 +79,7 @@ def _decimale(valore) -> Decimal:
 
 
 def importo_corsa(corsa: dict) -> Decimal:
-    """Ciò che una generazione pesa sul tetto: il prenotato meno, per ogni chiamata regolata, la
-    differenza fra prenotato e regolato. Voci senza regolatoUSD (in corso, fallite, senza contatori o
-    scritte prima della regolazione) restano conteggiate per il prenotato: nessuna migrazione."""
+    """Peso della generazione sul tetto: prenotato meno il risparmio di ogni chiamata regolata."""
     totale = _decimale(corsa.get('addebitatoUSD', 0))
     for chiamata in corsa.get('chiamate') or []:
         if chiamata.get('regolatoUSD') is not None:
@@ -107,9 +88,7 @@ def importo_corsa(corsa: dict) -> Decimal:
 
 
 class RegistroApp(Registro):
-    """Registro dell'app: stesso file e stesse voci della guardia, ma `speso` somma gli importi
-    regolati. È ciò che leggono verifica_avvio (decidi), il controllo prima di ogni blocco
-    (FornitoreSorvegliato.module, che chiama self.registro.speso()) e GET /generation/config."""
+    """Registro dell'app: `speso` somma gli importi regolati."""
 
     def speso(self) -> Decimal:
         return sum((importo_corsa(c) for c in self.leggi()['corse']), Decimal(0))
@@ -211,15 +190,7 @@ def _non_configurato() -> SpesaRifiuto:
 
 
 def valuta(extraction: dict, provider, store, escluse=(), ricomincia: bool = False) -> dict:
-    """Preventivo e decisione, senza chiamare fornitori. Restituisce la stima completa (con i
-    limiti per blocco usati da FornitoreSorvegliato); solleva SpesaRifiuto se la generazione non
-    può partire. Ordine dei controlli come measurement.corsa.esegui_selezione.
-
-    Ripresa (ripresa_generazione.py): gli importi contano solo i blocchi da generare, cioè quelli
-    senza una voce salvata con la stessa impronta (`escluse`: pagine escluse, parte dell'impronta;
-    `ricomincia`: richiesta `restart`, nessun blocco riusato). I controlli di disponibilità del
-    preventivo restano su tutti i blocchi, come prima. Senza blocchi salvati la stima è quella di
-    sempre. La stima porta `blocchiSalvati`, `blocchiTotali` e la `ripresa` da passare a generate()."""
+    """Preventivo e decisione senza chiamare fornitori; conta solo i blocchi non ancora salvati."""
     if provider is None and not config_status()['configured']:
         raise _non_configurato()
     fornitore, modello = fornitore_e_modello(provider)
@@ -269,7 +240,7 @@ def valuta(extraction: dict, provider, store, escluse=(), ricomincia: bool = Fal
         validatore = (nome_validatore, modello_validatore, listino_validatore)
     ripresa = Ripresa(store.root, extraction.get('id'),
                       impronta_comune(fornitore, modello, validatore and validatore[:2], escluse),
-                      chunks, ignora_salvati=ricomincia)
+                      chunks, ignora_salvati=ricomincia, store=store)
     da_generare = ripresa.da_generare(chunks)
     if len(da_generare) != len(chunks):
         # Importi sui soli blocchi da generare; con tutti da generare restano quelli già calcolati.
@@ -328,10 +299,13 @@ def preventivo_pubblico(extraction: dict, provider, store, escluse=(), scope: st
         return {'available': False, 'allowed': False, 'refusal': refusal}
     voce = {'available': True, 'provider': stima['fornitore'], 'model': stima['modello'], 'chunks': stima['blocchi'],
             'savedChunks': stima['blocchiSalvati'], 'totalChunks': stima['blocchiTotali'],
+            'isLongJob': stima['blocchiTotali'] >= SOGLIA_BLOCCHI_LUNGA,
             'maxCalls': stima['chiamateMassime'], 'upperBoundUsd': _usd(stima['limiteSuperioreUSD']),
             'maxCostUsd': _usd(per_eccesso(stima['limiteSuperioreUSD'])),
-            'tokens': dict(input=stima['tokenIngressoMassimi'], output=stima['tokenUscitaMassimi'], total=stima['tokenIngressoMassimi'] + stima['tokenUscitaMassimi']),  # contatore token del pannello di sviluppo
+            'tokens': dict(input=stima['tokenIngressoMassimi'], output=stima['tokenUscitaMassimi'], total=stima['tokenIngressoMassimi'] + stima['tokenUscitaMassimi']),
             'modelCosts': costi_confronto(stima['tokenIngressoMassimi'], stima['tokenUscitaMassimi'])}
+    if attesa := stima['ripresa'].attesa_residua():
+        voce.update(attesa)
     try:
         limiti = decidi(stima, store, scope=scope)
     except SpesaRifiuto as rifiuto:
@@ -343,13 +317,32 @@ def preventivo_pubblico(extraction: dict, provider, store, escluse=(), scope: st
 
 
 def genera_con_tetto(extraction: dict, provider, store, corsa_id: str, escluse=(), ricomincia: bool = False,
-                     scope: str = 'local', **opzioni) -> dict:
-    """Generazione con preventivo, limiti e registro."""
+                     scope: str = 'local', user_id: str | None = None, **opzioni) -> dict:
+    """Generazione con preventivo, cooldown Retry-After, lease concorrenza, limiti e registro."""
     stima = valuta(extraction, provider, store, escluse, ricomincia)
     decidi(stima, store, scope=scope)
-    if not GENERAZIONE_IN_CORSO.acquire(blocking=False):
+    if not ricomincia and (attesa := stima['ripresa'].attesa_residua()):
+        raise GenerationError(
+            'rate_limit_cooldown',
+            'Servizio di generazione temporaneamente in attesa prima della ripresa.',
+            ripresa=stima['ripresa'].stato(),
+            retry_after_seconds=attesa['retryAfterSeconds'],
+            resume_at=attesa['resumeAt'],
+        )
+    if GENERAZIONE_IN_CORSO.locked():
         raise SpesaRifiuto('generation_in_progress', "Un'altra generazione è in corso: attendere che finisca.", 409)
-    try:
+    db_target = getattr(store, 'base_root', getattr(store, 'root', None))
+    uid = user_id or (scope.split(':', 1)[1] if scope.startswith('user:') else 'local')
+    ext_id = str(extraction.get('id') or corsa_id)
+    with ExitStack() as stack:
+        try:
+            lease = stack.enter_context(acquisisci_lease_generazione(db_target, user_id=uid, extraction_id=ext_id))
+        except GenerationLeaseConflict as err:
+            raise SpesaRifiuto(err.code, str(err), 409) from err
+        if get_max_concurrent_jobs() == 1:
+            if not GENERAZIONE_IN_CORSO.acquire(blocking=False):
+                raise SpesaRifiuto('generation_in_progress', "Un'altra generazione è in corso: attendere che finisca.", 409)
+            stack.callback(GENERAZIONE_IN_CORSO.release)
         limiti = decidi(stima, store, scope=scope)
         if ricomincia:
             stima['ripresa'].ricomincia()
@@ -362,13 +355,20 @@ def genera_con_tetto(extraction: dict, provider, store, corsa_id: str, escluse=(
         reg.aggiorna_corsa(corsa)
         try:
             sorvegliato = FornitoreRegolato(provider if provider is not None else create_provider(),
-                                               {l.chunk_id: l for l in stima['limiti']}, stima['listino'],
-                                               limiti['budgetUsd'], reg, corsa)
+                                            {l.chunk_id: l for l in stima['limiti']}, stima['listino'],
+                                            limiti['budgetUsd'], reg, corsa)
             validatore = None
             if stima.get('validazione'):
                 validatore = ValidatoreRegolato(create_validator(), {l.chunk_id: l for l in stima['limiti']},
                                                 stima['listinoValidazione'], limiti['budgetUsd'], reg, corsa)
-            risultato = generate(extraction, sorvegliato, validator=validatore, ripresa=stima['ripresa'], **opzioni)
+            risultato = generate(
+                extraction,
+                sorvegliato,
+                validator=validatore,
+                ripresa=stima['ripresa'],
+                verifica_lease=lease.is_lost,
+                **opzioni,
+            )
             corsa['esito'] = 'completata'
             return risultato
         except GenerationError as error:
@@ -384,8 +384,6 @@ def genera_con_tetto(extraction: dict, provider, store, corsa_id: str, escluse=(
             corsa.update(fine=adesso(),
                           effettivoUSD=sum(effettivi, Decimal(0)) if all(e is not None for e in effettivi) else None)
             reg.aggiorna_corsa(corsa)
-    finally:
-        GENERAZIONE_IN_CORSO.release()
 
 
 def genera_mappa_con_tetto(extraction: dict, provider, store, corsa_id: str, escluse=(), scope: str = 'local', annullamento=None) -> dict:

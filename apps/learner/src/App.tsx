@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useReducer, useState } from 'react';
+import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { Text, View, useWindowDimensions, Platform } from 'react-native';
 import * as Picker from 'expo-document-picker';
 import { File } from 'expo-file-system';
@@ -27,6 +27,7 @@ import { corsoImportato } from './state/lettura';
 import { recoverDraft as fetchDraft } from './api/generation';
 import { apiUrl } from './api/documents';
 import { getAuthToken } from './api/account';
+import { notifyAccountDataChanged } from './state/accountEvents';
 import { useStartupAuth } from './state/useStartupAuth';
 import { AuthConfigProvider } from './state/AuthConfigContext';
 import { AuthScreen } from './screens/AuthScreen';
@@ -59,7 +60,8 @@ export function Shell() {
   const [error, setError] = useState(''),
     [draftId, setDraftId] = useState(''),
     [loading, setLoading] = useState(false),
-    [primoAvvio, setPrimoAvvio] = useState(false);
+    [primoAvvio, setPrimoAvvio] = useState(false),
+    [sessionEpoch, setSessionEpoch] = useState(0);
   const {
     authChecked,
     authSlow,
@@ -74,6 +76,19 @@ export function Shell() {
     completeRecovery,
     retry,
   } = useStartupAuth();
+  const prevTokenRef = useRef<string | null>(token);
+  // M7: al logout, cambio utente o perdita sessione azzera completamente stato e rimonta gli screen utente.
+  useEffect(() => {
+    if (prevTokenRef.current !== token) {
+      prevTokenRef.current = token;
+      dispatch({ type: 'reset' });
+      setError('');
+      setDraftId('');
+      setLoading(false);
+      setPrimoAvvio(false);
+      setSessionEpoch((n) => n + 1);
+    }
+  }, [token]);
   // Senza fornitore configurato la prima schermata è Impostazioni (state/impostazioni.ts).
   useEffect(() => {
     if (!authChecked || authError || recoveryPending || (authRequired && !token)) return;
@@ -194,7 +209,7 @@ export function Shell() {
       ocrAutoDefault={ocrAutoDefault}
     >
       <StatusBar style={dark ? 'light' : 'dark'} />
-      <Guscio sfondo={C.bg} testata={testata}>
+      <Guscio key={`session-${sessionEpoch}`} sfondo={C.bg} testata={testata}>
         <Pannello attivo={screen === 'import'} persistente piede={piede}>
           <View style={corniceStrumenti}>
             <ImportScreen
@@ -233,9 +248,10 @@ export function Shell() {
                 key={draft.id}
                 draft={draft}
                 onChange={(nextDraft) => dispatch({ type: 'draft', draft: nextDraft })}
-                onPublished={(publishedDraft) =>
-                  dispatch({ type: 'openCourse', draft: publishedDraft })
-                }
+                onPublished={(publishedDraft) => {
+                  notifyAccountDataChanged();
+                  dispatch({ type: 'openCourse', draft: publishedDraft });
+                }}
                 onPreview={() => dispatch({ type: 'screen', screen: 'course' })}
               />
             </View>

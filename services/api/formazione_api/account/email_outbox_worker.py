@@ -1,0 +1,239 @@
+"""Worker/scheduler atomico con lease per retry automatico di email_outbox (M3)."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import logging
+from pathlib import Path
+import threading
+import uuid
+from typing import Any
+
+from .db import DB_OPERATIONAL_ERRORS, applica_migrazioni, db_transaction, open_db, resolve_db_path
+from .email_adapters import PermanentEmailError, create_email_provider
+from .email_outbox import EmailProvider, sanifica_errore_email
+
+logger = logging.getLogger("formazione_api.email_worker")
+
+
+def _utc(dt: datetime | None) -> datetime:
+    val = dt or datetime.now(timezone.utc)
+    return val.replace(tzinfo=timezone.utc) if val.tzinfo is None else val.astimezone(timezone.utc)
+
+
+def claim_outbox_batch(
+    db_target: Path | str | None,
+    *,
+    worker_id: str,
+    lease_seconds: int = 60,
+    max_batch: int = 10,
+    now_utc: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Preleva atomicamente fino a `max_batch` email proteggendole con lease `locked_by`/`locked_until`."""
+    now = _utc(now_utc)
+    now_iso = now.isoformat()
+    lease_until = (now + timedelta(seconds=max(5, int(lease_seconds)))).isoformat()
+
+    conn = open_db(resolve_db_path(db_target))
+    try:
+        try:
+            conn.execute("SELECT locked_by FROM email_outbox LIMIT 1").fetchone()
+        except DB_OPERATIONAL_ERRORS:
+            applica_migrazioni(conn)
+
+        with db_transaction(conn):
+            rows = conn.execute(
+                """
+                SELECT * FROM email_outbox
+                WHERE stato IN ('pending', 'retry_wait')
+                  AND (prossimo_tentativo_il IS NULL OR prossimo_tentativo_il <= ?)
+                  AND (locked_until IS NULL OR locked_until <= ?)
+                ORDER BY id ASC
+                LIMIT ?
+                """,
+                (now_iso, now_iso, max_batch),
+            ).fetchall()
+            claimed: list[dict[str, Any]] = []
+            for r in rows:
+                item = dict(r)
+                cur = conn.execute(
+                    """
+                    UPDATE email_outbox
+                    SET locked_by = ?, locked_until = ?
+                    WHERE id = ?
+                      AND stato IN ('pending', 'retry_wait')
+                      AND (locked_until IS NULL OR locked_until <= ?)
+                    """,
+                    (worker_id, lease_until, item["id"], now_iso),
+                )
+                if cur.rowcount == 1:
+                    item["locked_by"] = worker_id
+                    item["locked_until"] = lease_until
+                    claimed.append(item)
+            return claimed
+    finally:
+        conn.close()
+
+
+def process_outbox_worker_tick(
+    db_target: Path | str | None,
+    *,
+    worker_id: str | None = None,
+    provider: EmailProvider | None = None,
+    lease_seconds: int = 60,
+    max_batch: int = 10,
+    now_utc: datetime | None = None,
+) -> dict[str, int]:
+    """Esegue un ciclo di invio atomico: 2 worker concorrenti non inviano mai la stessa email."""
+    wid = worker_id or f"worker-{uuid.uuid4().hex[:10]}"
+    prov = provider or create_email_provider()
+    now = _utc(now_utc)
+    now_iso = now.isoformat()
+
+    batch = claim_outbox_batch(
+        db_target,
+        worker_id=wid,
+        lease_seconds=lease_seconds,
+        max_batch=max_batch,
+        now_utc=now,
+    )
+    sent_count = 0
+    retry_count = 0
+    failed_count = 0
+
+    for item in batch:
+        tentativi = int(item["tentativi"]) + 1
+        max_t = int(item["max_tentativi"])
+        try:
+            prov.send(
+                to_email=item["destinatario_email"],
+                subject=item["oggetto"],
+                body_text=item["corpo_testo"],
+            )
+            conn = open_db(resolve_db_path(db_target))
+            try:
+                with db_transaction(conn):
+                    conn.execute(
+                        """
+                        UPDATE email_outbox
+                        SET stato = 'sent', tentativi = ?, ultimo_errore = NULL,
+                            prossimo_tentativo_il = NULL, inviato_il = ?,
+                            locked_by = NULL, locked_until = NULL
+                        WHERE id = ? AND locked_by = ?
+                        """,
+                        (tentativi, now_iso, item["id"], wid),
+                    )
+            finally:
+                conn.close()
+            sent_count += 1
+        except PermanentEmailError as exc:
+            err_safe = sanifica_errore_email(exc)
+            conn = open_db(resolve_db_path(db_target))
+            try:
+                with db_transaction(conn):
+                    conn.execute(
+                        """
+                        UPDATE email_outbox
+                        SET stato = 'failed', tentativi = ?, ultimo_errore = ?,
+                            prossimo_tentativo_il = NULL, locked_by = NULL, locked_until = NULL
+                        WHERE id = ? AND locked_by = ?
+                        """,
+                        (tentativi, err_safe, item["id"], wid),
+                    )
+            finally:
+                conn.close()
+            failed_count += 1
+        except Exception as exc:
+            err_safe = sanifica_errore_email(exc)
+            if tentativi >= max_t:
+                nuovo_stato = "failed"
+                next_try = None
+                failed_count += 1
+            else:
+                nuovo_stato = "retry_wait"
+                backoff_s = min(3600, 30 * (2 ** (tentativi - 1)))
+                next_try = (now + timedelta(seconds=backoff_s)).isoformat()
+                retry_count += 1
+            conn = open_db(resolve_db_path(db_target))
+            try:
+                with db_transaction(conn):
+                    conn.execute(
+                        """
+                        UPDATE email_outbox
+                        SET stato = ?, tentativi = ?, ultimo_errore = ?,
+                            prossimo_tentativo_il = ?, locked_by = NULL, locked_until = NULL
+                        WHERE id = ? AND locked_by = ?
+                        """,
+                        (nuovo_stato, tentativi, err_safe, next_try, item["id"], wid),
+                    )
+            finally:
+                conn.close()
+
+    return {"claimed": len(batch), "sent": sent_count, "retry_wait": retry_count, "failed": failed_count}
+
+
+class EmailOutboxWorker:
+    """Scheduler di background con spegnimento controllato per retry automatico email_outbox."""
+
+    def __init__(
+        self,
+        db_target: Path | str | None,
+        *,
+        provider: EmailProvider | None = None,
+        poll_interval: float = 15.0,
+        lease_seconds: int = 60,
+        max_batch: int = 10,
+        worker_id: str | None = None,
+    ):
+        self.db_target = db_target
+        self.provider = provider
+        self.poll_interval = max(0.05, float(poll_interval))
+        self.lease_seconds = lease_seconds
+        self.max_batch = max_batch
+        self.worker_id = worker_id or f"worker-{uuid.uuid4().hex[:10]}"
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._run_loop,
+            name=f"email-outbox-{self.worker_id}",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def _run_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                process_outbox_worker_tick(
+                    self.db_target,
+                    worker_id=self.worker_id,
+                    provider=self.provider,
+                    lease_seconds=self.lease_seconds,
+                    max_batch=self.max_batch,
+                )
+            except Exception as exc:
+                logger.warning("email_outbox_worker tick failed: %s", type(exc).__name__)
+            self._stop.wait(self.poll_interval)
+
+    def stop(self, timeout: float = 5.0) -> None:
+        self._stop.set()
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=timeout)
+
+
+if __name__ == "__main__":
+    import signal
+
+    worker = EmailOutboxWorker(None)
+
+    def _handle_sig(_signum, _frame):
+        worker.stop()
+
+    signal.signal(signal.SIGINT, _handle_sig)
+    signal.signal(signal.SIGTERM, _handle_sig)
+    worker.start()
+    while not worker._stop.is_set():
+        worker._stop.wait(1.0)

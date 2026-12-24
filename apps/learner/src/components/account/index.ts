@@ -4,3 +4,6 @@ export * from './AuthModal';
 export * from './ProfileCard';
 export * from './CourseLimitBanner';
 export * from './AccountDeletionSection';
+export * from './AdBannerPlaceholder';
+export * from './BaseUploadConfirmModal';
+export * from './VouchersCard';

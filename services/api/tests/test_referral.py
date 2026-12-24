@@ -305,8 +305,8 @@ def test_referral_integrazione_con_limiti_b3(tmp_path, monkeypatch):
     conn = open_db(db_path)
     u = get_or_create_utente(conn, u_id, "userb3@example.com")
     conn.execute(
-        "INSERT INTO corsi_utente (extraction_id, user_id, stato, creato_il, aggiornato_il) VALUES ('c1',?,'attivo','',''),('c2',?,'attivo','',''),('c3',?,'attivo','','')",
-        (u_id, u_id, u_id),
+        "INSERT INTO corsi_utente (extraction_id, user_id, stato, creato_il, aggiornato_il) VALUES ('c1',?,'attivo','','')",
+        (u_id,),
     )
     conn.commit()
     conn.close()

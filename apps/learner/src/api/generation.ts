@@ -2,7 +2,13 @@ import { CourseSchema, type ConceptTree, type Course } from '@formazione/contrac
 import { corsoDaLeggere } from '../state/lettura';
 import { apiUrl } from './documents';
 import { authedFetch } from './account';
-import { ErroreGenerazione, apiErrorCode, apiErrorMessage, blocchiSalvati } from './errors';
+import {
+  ErroreGenerazione,
+  apiErrorCode,
+  apiErrorMessage,
+  attesaRipresa,
+  blocchiSalvati,
+} from './errors';
 import { corpoGenerazione, percorsoPreventivo } from '../state/generazione';
 export type GenerationConfig = {
   configured: boolean;
@@ -28,6 +34,10 @@ export type GenerationEstimate = {
   chunks?: number;
   savedChunks?: number;
   totalChunks?: number;
+  isLongJob?: boolean;
+  maxCalls?: number;
+  retryAfterSeconds?: number;
+  resumeAt?: string;
   maxCostUsd?: string;
   upperBoundUsd?: string;
   // Contatore token e confronto costi del pannello di sviluppo (6 riquadri, spesa_generazione.py).
@@ -106,6 +116,7 @@ export async function generateDraft(
       apiErrorMessage(result, 'Generazione non riuscita.'),
       blocchiSalvati(result),
       apiErrorCode(result),
+      attesaRipresa(result),
     );
   // Generazione: la bozza appena scritta dalla pipeline deve rispettare anche le regole di qualità.
   return { ...result, course: CourseSchema.parse(result.course) };

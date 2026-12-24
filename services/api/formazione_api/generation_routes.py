@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
 from .account.corsi import consuma_rigenerazione, puo_rigenerare, salva_corso_utente
+from .account.policy import PlanPageLimitExceeded, is_admin_utente, richiedi_permesso, valida_pagine_piano
 from .account.spesa_scope import scope_spesa
 from .esclusione_pagine import EsclusioneNonValida, applica_esclusione, non_lette_rimaste, registra_esclusione
 
@@ -80,24 +81,43 @@ class ConceptTreeRequest(BaseModel):
     excludePages: list[StrictInt] = Field(default_factory=list, max_length=10000)
 
 
-def _generation_http_error(error: GenerationError) -> HTTPException:
-    if error.code == 'not_configured':
+def _generation_http_error(error: GenerationError, *, is_admin: bool = True) -> HTTPException:
+    if error.code == 'rate_limit_cooldown':
+        status = 429
+    elif error.code in ('not_configured', 'checkpoint_unavailable'):
         status = 503
-    elif error.code == 'cancelled':
+    elif error.code in ('cancelled', 'generation_lease_lost'):
         status = 409
     elif error.code.startswith('provider_') or error.code in ('invalid_generated_content', 'invented_source', 'invalid_course'):
         status = 502
     else:
         status = 422
-    # `cause`: causa strutturata e già oscurata di un errore del fornitore (generation/causa.py);
-    # l'app mostra `message` (apps/learner/src/api/errors.ts), che per questi errori la descrive.
-    dettaglio = {'code': error.code, 'message': str(error)}
-    if error.causa:
+    messaggio = str(error)
+    if not is_admin:
+        e_rate_limit = (
+            error.code == 'rate_limit_cooldown'
+            or (error.causa or {}).get('statoHttp') == 429
+            or (error.causa or {}).get('tipo') == 'rate_limit'
+        )
+        if e_rate_limit:
+            messaggio = (
+                'Servizio di generazione temporaneamente occupato. '
+                'I blocchi completati sono salvati: riprova tra poco.'
+            )
+        elif error.code.startswith('provider_'):
+            messaggio = (
+                'Errore temporaneo del servizio di generazione. '
+                'I blocchi completati sono salvati: puoi riprovare.'
+            )
+    dettaglio: dict = {'code': error.code, 'message': messaggio}
+    if is_admin and error.causa:
         dettaglio['cause'] = error.causa
-    # Blocco fallito durante la generazione: quanti blocchi sono salvati per la ripresa e quanti in
-    # totale (`savedChunks`, `totalChunks`, ripresa_generazione.Ripresa.stato), per il pannello dell'app.
     if error.ripresa:
         dettaglio.update(error.ripresa)
+    if error.retry_after_seconds is not None and 'retryAfterSeconds' not in dettaglio:
+        dettaglio['retryAfterSeconds'] = error.retry_after_seconds
+    if error.resume_at and 'resumeAt' not in dettaglio:
+        dettaglio['resumeAt'] = error.resume_at
     return HTTPException(status, dettaglio)
 
 
@@ -108,19 +128,50 @@ def _escludi(extraction: dict, pagine: list[int]) -> dict:
         raise HTTPException(422, {'code': error.code, 'message': str(error)}) from error
 
 
+def _filtra_stima_per_ruolo(stima: dict, is_admin: bool) -> dict:
+    """Annotazione 1 e 2: nasconde token, costi, provider e modello agli utenti non amministratori."""
+    if is_admin:
+        return stima
+    filtrata = {
+        'available': bool(stima.get('available')),
+        'allowed': bool(stima.get('allowed')),
+        'chunks': stima.get('chunks'),
+        'savedChunks': stima.get('savedChunks'),
+        'totalChunks': stima.get('totalChunks'),
+        'isLongJob': bool(stima.get('isLongJob', False)),
+        'unreadPages': stima.get('unreadPages', []),
+        'excludedPages': stima.get('excludedPages', []),
+    }
+    if stima.get('retryAfterSeconds') is not None:
+        filtrata['retryAfterSeconds'] = stima['retryAfterSeconds']
+    if stima.get('resumeAt'):
+        filtrata['resumeAt'] = stima['resumeAt']
+    if stima.get('refusal'):
+        ref = dict(stima['refusal'])
+        if ref.get('code') in ('over_course_limit', 'over_budget'):
+            ref['message'] = 'La generazione non è disponibile con la selezione attuale.'
+        filtrata['refusal'] = ref
+    return filtrata
+
+
 @router.get('/generation/config')
 def configuration(request: Request):
-    scope = scope_spesa(getattr(request.state, 'utente', None))
-    return {**config_status(), 'spending': configurazione_spesa(request.app.state.store, scope=scope)}
+    utente = getattr(request.state, 'utente', None)
+    status = config_status()
+    if not is_admin_utente(utente):
+        return {'configured': bool(status.get('configured')), 'available': bool(status.get('configured'))}
+    scope = scope_spesa(utente)
+    return {**status, 'spending': configurazione_spesa(request.app.state.store, scope=scope)}
 
 
 @router.get('/extractions/{identifier}/generation-estimate')
 def generation_estimate(identifier: str, request: Request, excludePages: list[int] = Query(default=[])):
     """Costo massimo garantito prima di generare: stessa decisione applicata da generate_course,
     sulle stesse pagine (esclusione compresa). `unreadPages`: pagine non lette che bloccano ancora."""
-    store = get_user_store(request)
+    utente = getattr(request.state, 'utente', None)
+    store = get_user_store(request, utente)
     extraction = read_record(store, identifier, 'extraction.json')
-    scope = scope_spesa(getattr(request.state, 'utente', None))
+    scope = scope_spesa(utente)
     stima = preventivo_pubblico(_escludi(extraction, excludePages),
                                 getattr(request.app.state, 'generation_provider', None), store, excludePages, scope=scope)
     pagine = non_lette_rimaste(extraction, excludePages)
@@ -128,7 +179,7 @@ def generation_estimate(identifier: str, request: Request, excludePages: list[in
     if pagine and stima['allowed']:
         # Come generate_course: le pagine non lette rimaste bloccano prima del fornitore.
         stima.update(allowed=False, refusal={'code': 'unread_pages', 'message': messaggio_blocco(pagine)})
-    return stima
+    return _filtra_stima_per_ruolo(stima, is_admin_utente(utente))
 
 
 @router.post('/extractions/{identifier}/generate', status_code=201)
@@ -144,8 +195,19 @@ def generate_course(identifier: str, body: GenerationRequest, request: Request):
     da_generare = _escludi(extraction, body.excludePages)
     if pagine := non_lette_rimaste(extraction, body.excludePages):
         raise HTTPException(422, {'code': 'unread_pages', 'message': messaggio_blocco(pagine), 'pages': pagine})
-    draft_id = store.new_id()
     utente_obj = getattr(request.state, 'utente', None)
+    # C2: doppio controllo server-side sulla regola pagine Base anche in fase di generazione.
+    doc_total_pages = extraction.get('documentPageCount')
+    if doc_total_pages is None and isinstance(extraction.get('documentId'), str):
+        doc_rec = store.load(extraction['documentId'], 'document.json')
+        doc_total_pages = doc_rec.get('pageCount') if isinstance(doc_rec, dict) else None
+    pagine_effettive = {b.get('page') for b in da_generare.get('blocks', []) if isinstance(b.get('page'), int)}
+    conteggio_eff = len(pagine_effettive) if pagine_effettive else extraction.get('pageCount')
+    try:
+        valida_pagine_piano(utente_obj, totale_pagine=doc_total_pages, pagine_selezionate=conteggio_eff)
+    except PlanPageLimitExceeded as page_err:
+        raise HTTPException(403, detail=page_err.to_payload()) from page_err
+    draft_id = store.new_id()
     scope = scope_spesa(utente_obj)
     base_dir = getattr(store, 'base_root', None)
     user_id = getattr(utente_obj, 'user_id', None) or 'local'
@@ -168,7 +230,7 @@ def generate_course(identifier: str, body: GenerationRequest, request: Request):
         # escluse, stesso fornitore e modello...), scartati con `restart` (ripresa_generazione.py).
         result = genera_con_tetto(da_generare, getattr(request.app.state, 'generation_provider', None), store, draft_id,
                                   escluse=body.excludePages, ricomincia=body.restart,
-                                  scope=scope,
+                                  scope=scope, user_id=user_id,
                                   title=body.title.strip(), acknowledge_warnings=body.acknowledgeWarnings,
                                   questions_per_check=body.questionsPerCheck,
                                   exam_mode=body.examMode,
@@ -177,12 +239,15 @@ def generate_course(identifier: str, body: GenerationRequest, request: Request):
                                   max_attempts=body.maxAttempts,
                                   annullamento=lambda: chiesto(key_annullo))
     except SpesaRifiuto as rifiuto:
-        detail = {'code': rifiuto.code, 'message': str(rifiuto)}
+        msg = str(rifiuto)
+        if not is_admin_utente(utente_obj) and rifiuto.code in ('over_course_limit', 'over_budget'):
+            msg = 'La generazione non è disponibile con la selezione attuale.'
+        detail = {'code': rifiuto.code, 'message': msg}
         if getattr(rifiuto, 'scope', None):
             detail['scope'] = rifiuto.scope
         raise HTTPException(rifiuto.status, detail) from rifiuto
     except GenerationError as error:
-        raise _generation_http_error(error) from error
+        raise _generation_http_error(error, is_admin=is_admin_utente(utente_obj)) from error
     result = {'id': draft_id, 'status': 'draft', 'revision': 1, **registra_esclusione(result, body.excludePages)}
     result['status'] = 'draft'
     store.save(draft_id, 'draft.json', result)
@@ -200,12 +265,15 @@ def generate_course(identifier: str, body: GenerationRequest, request: Request):
             identifier,
         )
     # Solo a bozza salvata: se il salvataggio fallisse, i blocchi resterebbero riusabili.
-    cancella_ripresa(store.root, identifier)
+    cancella_ripresa(store.root, identifier, store=store)
+    if not is_admin_utente(utente_obj):
+        result = {k: v for k, v in result.items() if k != 'usage'}
     return result
 
 
 @router.post('/extractions/{identifier}/concept-tree', status_code=200)
 def concept_tree(identifier: str, request: Request, body: ConceptTreeRequest | None = None):
+    richiedi_permesso(getattr(request.state, 'utente', None), 'mappa_concettuale')
     store = get_user_store(request)
     extraction = read_record(store, identifier, 'extraction.json')
     exclude_pages = body.excludePages if body is not None else []
@@ -252,7 +320,7 @@ def concept_tree(identifier: str, request: Request, body: ConceptTreeRequest | N
             detail['scope'] = rifiuto.scope
         raise HTTPException(rifiuto.status, detail) from rifiuto
     except GenerationError as error:
-        raise _generation_http_error(error) from error
+        raise _generation_http_error(error, is_admin=is_admin_utente(utente_obj)) from error
 
     tree = esito.get('tree', {})
     return {
@@ -265,6 +333,7 @@ def concept_tree(identifier: str, request: Request, body: ConceptTreeRequest | N
 
 @router.get('/extractions/{identifier}/concept-tree', status_code=200)
 def get_concept_tree(identifier: str, request: Request):
+    richiedi_permesso(getattr(request.state, 'utente', None), 'mappa_concettuale')
     store = get_user_store(request)
     record = read_record(store, identifier, 'concept-tree.json')
     tree = record.get('tree', {})

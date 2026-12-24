@@ -30,7 +30,10 @@ pagina di compatibilità letta il 2026-11-03 e non è verificabile senza una chi
 `message` dal corpo se è un oggetto, o dal primo elemento se è un elenco; altrimenti il messaggio
 dello SDK.
 """
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 import logging
+import math
 import os
 import re
 
@@ -40,6 +43,22 @@ log = logging.getLogger(__name__)
 
 LUNGHEZZA_MASSIMA = 500
 OSCURATO = '[oscurato]'
+_MAX_RETRY_AFTER_S = 86400
+
+# Whitelist rigorosa di intestazioni rate-limit leggibili dalle risposte d'errore del provider.
+# Nessuna intestazione di autenticazione, cookie o corpo grezzo viene mai letta o serializzata.
+_RATE_LIMIT_HEADER_WHITELIST = (
+    'retry-after',
+    'x-ratelimit-limit-requests',
+    'x-ratelimit-remaining-requests',
+    'x-ratelimit-reset-requests',
+    'x-ratelimit-limit-tokens',
+    'x-ratelimit-remaining-tokens',
+    'x-ratelimit-reset-tokens',
+    'x-ratelimit-limit',
+    'x-ratelimit-remaining',
+    'x-ratelimit-reset',
+)
 
 # Sequenze simili a chiavi: OpenAI (sk-..., sk-proj-...), Anthropic (sk-ant-...), Google (AIza...);
 # intestazioni e parametri che portano una credenziale. Il nome dell'intestazione resta, il valore no.
@@ -87,16 +106,69 @@ def _classi(errore) -> set[str]:
     return {classe.__name__ for classe in type(errore).__mro__}
 
 
-def causa_errore(errore: BaseException) -> dict:
-    """Classe, codice HTTP, tipo e codice del fornitore, messaggio troncato; nessun segreto."""
+def parse_retry_after(raw: str | int | float | None, now_utc: datetime | None = None) -> int | None:
+    """Analizza Retry-After (secondi o HTTP-date) in secondi interi >= 1; None se assente/invalido."""
+    if raw is None:
+        return None
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        sec = int(math.ceil(float(raw)))
+        return max(1, min(_MAX_RETRY_AFTER_S, sec)) if sec > 0 else None
+    text = str(raw).strip()
+    if not text:
+        return None
+    try:
+        val = float(text)
+        if math.isfinite(val) and val > 0:
+            return max(1, min(_MAX_RETRY_AFTER_S, int(math.ceil(val))))
+        return None
+    except ValueError:
+        pass
+    try:
+        dt = parsedate_to_datetime(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        now = now_utc or datetime.now(timezone.utc)
+        delta = (dt.astimezone(timezone.utc) - now.astimezone(timezone.utc)).total_seconds()
+        if delta > 0:
+            return max(1, min(_MAX_RETRY_AFTER_S, int(math.ceil(delta))))
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return None
+
+
+def _estrai_header_ratelimit(errore: BaseException) -> dict[str, str]:
+    """Estrae solo le intestazioni nella whitelist da response.headers, troncate e oscurate."""
+    response = getattr(errore, 'response', None)
+    headers = getattr(response, 'headers', None) if response is not None else getattr(errore, 'headers', None)
+    if headers is None or not hasattr(headers, 'items'):
+        return {}
+    lower_map = {str(k).strip().lower(): v for k, v in headers.items()}
+    estratte: dict[str, str] = {}
+    for nome in _RATE_LIMIT_HEADER_WHITELIST:
+        if nome in lower_map and lower_map[nome] is not None:
+            val = _pulito(lower_map[nome], 80)
+            if val:
+                estratte[nome] = val
+    return estratte
+
+
+def causa_errore(errore: BaseException, now_utc: datetime | None = None) -> dict:
+    """Classe, codice HTTP, tipo e codice del fornitore, intestazioni whitelist sanificate; nessun segreto."""
     stato = getattr(errore, 'status_code', None)
-    messaggio = (_messaggio_dal_corpo(getattr(errore, 'body', None)) or getattr(errore, 'message', None)
-                 or str(errore) or None)
-    return dict(classe=type(errore).__name__,
-                statoHttp=stato if isinstance(stato, int) else None,
-                tipo=_pulito(getattr(errore, 'type', None), 100),
-                codice=_pulito(getattr(errore, 'code', None), 100),
-                messaggio=_pulito(messaggio))
+    messaggio_err = (_messaggio_dal_corpo(getattr(errore, 'body', None)) or getattr(errore, 'message', None)
+                     or str(errore) or None)
+    rl_headers = _estrai_header_ratelimit(errore)
+    retry_after = parse_retry_after(rl_headers.get('retry-after'), now_utc=now_utc)
+    causa = dict(classe=type(errore).__name__,
+                 statoHttp=stato if isinstance(stato, int) else None,
+                 tipo=_pulito(getattr(errore, 'type', None), 100),
+                 codice=_pulito(getattr(errore, 'code', None), 100),
+                 messaggio=_pulito(messaggio_err))
+    if retry_after is not None:
+        causa['retryAfterSeconds'] = retry_after
+    if rl_headers:
+        causa['rateLimitHeaders'] = rl_headers
+    return causa
 
 
 def messaggio(causa: dict, classi: set[str] | frozenset[str] = frozenset()) -> str:
@@ -126,15 +198,35 @@ def messaggio(causa: dict, classi: set[str] | frozenset[str] = frozenset()) -> s
     return f'Il fornitore AI non ha completato la richiesta ({classe})'
 
 
-def errore_fornitore(fornitore: str | None, errore: BaseException) -> GenerationError:
+def errore_fornitore(
+    fornitore: str | None,
+    errore: BaseException,
+    *,
+    now_utc: datetime | None = None,
+) -> GenerationError:
     """GenerationError('provider_error') con la causa, già scritta nel log del server (WARNING).
 
     L'eccezione dello SDK non viene inghiottita in silenzio: resta in `__cause__` (raise ... from)
     e la sua descrizione, senza segreti, è nel log, nel registro e nella risposta HTTP."""
-    causa = causa_errore(errore)
+    now = now_utc or datetime.now(timezone.utc)
+    causa = causa_errore(errore, now_utc=now)
     # APITimeoutError è una sottoclasse di APIConnectionError; ConnectionResetError di ConnectionError.
     testo = messaggio(causa, _classi(errore))
+    retry_after = causa.get('retryAfterSeconds') if causa.get('statoHttp') == 429 else None
+    resume_at = (
+        (now.astimezone(timezone.utc) + timedelta(seconds=retry_after)).isoformat()
+        if isinstance(retry_after, int) and retry_after > 0
+        else None
+    )
+    if resume_at:
+        causa['resumeAt'] = resume_at
     # Solo la causa già oscurata, mai l'eccezione con la sua traccia (exc_info): il testo grezzo può
     # contenere la chiave.
     log.warning('Fornitore %s: %s — causa %s', fornitore, testo, causa)
-    return GenerationError('provider_error', testo, causa=causa)
+    return GenerationError(
+        'provider_error',
+        testo,
+        causa=causa,
+        retry_after_seconds=retry_after,
+        resume_at=resume_at,
+    )

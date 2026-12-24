@@ -61,7 +61,10 @@ MASSIMO_OPZIONI = 6
 
 class QuestionDraft(Model):
     kind: TipoDomanda
-    prompt: str = Field(min_length=1)
+    prompt: str = Field(
+        min_length=1,
+        description='Testo obbligatorio della domanda, mai vuoto né soli spazi, in tutti i tipi.',
+    )
     situation: str = Field(description='Solo scenario: la situazione concreta. Stringa vuota negli altri tipi.')
     sentence: str = Field(description='Solo correctStatement: la frase, che contiene `wrong` una sola volta. '
                                       'Stringa vuota negli altri tipi.')
@@ -107,6 +110,10 @@ def errore_forma(question: QuestionDraft) -> str | None:
     completare le motivazioni può cambiare quale risposta è giusta senza che nessuno lo veda.
     """
     kind, options, n = question.kind, question.options, len(question.options)
+    if not question.prompt or not question.prompt.strip():
+        return f'{kind}: prompt vuoto o composto da soli spazi'
+    if not question.explanation or not question.explanation.strip():
+        return f'{kind}: explanation vuota o composta da soli spazi'
     if vuote := [k for k, o in enumerate(options) if not o.strip()]:
         return f'{kind}: opzione vuota in posizione {vuote[0]}'
     if kind in MINIMO_OPZIONI and n < MINIMO_OPZIONI[kind]:

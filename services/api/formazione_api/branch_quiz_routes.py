@@ -5,9 +5,23 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
+from .account.policy import is_admin_utente, richiedi_permesso
 from .account.spesa_scope import scope_spesa
+from .branch_quiz_modelli import (
+    BranchQuizEstimate,
+    BranchQuizEstimatePublic,
+    BranchQuizPreviewRequest,
+    BranchQuizRequest,
+    BranchQuizResponse,
+    BranchQuizResponsePublic,
+    BranchQuizSource,
+    BranchQuizValidation,
+    CrossValidation,
+    serializza_risposta_quiz as _serializza_risposta_quiz,
+    serializza_stima_quiz as _serializza_stima_quiz,
+    spesa_rifiuto_quiz_http as _spesa_rifiuto_http,
+)
 from .generation.branch_quiz import (
     aggiungi_quiz,
     chiave_idempotenza,
@@ -35,72 +49,11 @@ from .spesa_quiz_ramo import (
 router = APIRouter()
 
 
-class CrossValidation(BaseModel):
-    enabled: bool
-    provider: str | None = None
-
-
-class BranchQuizEstimate(BaseModel):
-    blockIds: list[str]
-    estimatedInputTokens: int
-    estimatedOutputTokens: int
-    expectedCostUsd: str
-    maxCostUsd: str
-    fitsBudget: bool
-    remainingBudgetUsd: str
-    warnings: list[str]
-    crossValidation: CrossValidation
-
-
-class BranchQuizSource(BaseModel):
-    blockId: str
-    ref: str | None = None
-
-
-class BranchQuizValidation(BaseModel):
-    passed: int
-    discarded: int
-
-
-class BranchQuizResponse(BaseModel):
-    quizId: str
-    extractionId: str
-    idempotencyKey: str
-    branchId: str
-    nodeId: str | None = None
-    treeHash: str
-    attempt: int
-    questionCount: int
-    questions: list[dict]
-    sources: list[BranchQuizSource]
-    validation: BranchQuizValidation | None = None
-    costUsd: str
-    warnings: list[str]
-    createdAt: str
-    crossValidation: CrossValidation = Field(default_factory=lambda: CrossValidation(enabled=False, provider=None))
-    cached: bool = False
-    stale: bool = False
-
-
-class BranchQuizPreviewRequest(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    branchId: str = Field(min_length=1)
-    nodeId: str | None = None
-    treeHash: str | None = None
-    questionCount: StrictInt = Field(default=3, ge=3, le=6)
-
-
-class BranchQuizRequest(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    branchId: str = Field(min_length=1)
-    nodeId: str | None = None
-    treeHash: str = Field(min_length=1)
-    questionCount: StrictInt = Field(default=3, ge=3, le=6)
-    idempotencyKey: str | None = None
-
-
-@router.post('/extractions/{identifier}/concept-tree/quiz/preview', response_model=BranchQuizEstimate, status_code=200)
+@router.post('/extractions/{identifier}/concept-tree/quiz/preview', status_code=200)
 def preview_quiz(identifier: str, request: Request, body: BranchQuizPreviewRequest) -> dict[str, Any]:
+    utente = getattr(request.state, 'utente', None)
+    richiedi_permesso(utente, 'mappa_concettuale')
+    is_admin = is_admin_utente(utente)
     store = get_user_store(request)
     extraction = read_record(store, identifier, 'extraction.json')
 
@@ -129,18 +82,15 @@ def preview_quiz(identifier: str, request: Request, body: BranchQuizPreviewReque
             raise HTTPException(404, {'code': 'BRANCH_NOT_FOUND', 'message': str(error)}) from error
         if error.code == 'no_source_blocks':
             raise HTTPException(422, {'code': 'NO_SOURCE_BLOCKS', 'message': str(error)}) from error
-        raise _generation_http_error(error) from error
+        raise _generation_http_error(error, is_admin=is_admin) from error
 
     provider = getattr(request.app.state, 'generation_provider', None)
     con_validatore = bool(os.getenv('VALIDATION_PROVIDER', '').strip())
-    scope = scope_spesa(getattr(request.state, 'utente', None))
+    scope = scope_spesa(utente)
     try:
         stima = valuta_quiz_ramo(extraction, selezione['blocks'], provider, store, con_validatore=con_validatore)
     except SpesaRifiuto as rifiuto:
-        detail = {'code': rifiuto.code, 'message': str(rifiuto)}
-        if getattr(rifiuto, 'scope', None):
-            detail['scope'] = rifiuto.scope
-        raise HTTPException(rifiuto.status, detail) from rifiuto
+        raise _spesa_rifiuto_http(rifiuto, is_admin=is_admin) from rifiuto
 
     try:
         decidi_quiz(stima, store, scope=scope)
@@ -162,24 +112,30 @@ def preview_quiz(identifier: str, request: Request, body: BranchQuizPreviewReque
         else:
             warnings.append('NO_CROSS_VALIDATION')
 
-    return {
-        'blockIds': [b['id'] for b in selezione['blocks']],
-        'estimatedInputTokens': stima['tokenIngressoMassimi'],
-        'estimatedOutputTokens': stima['tokenUscitaMassimi'],
-        'expectedCostUsd': _usd(stima['costoAttesoUSD']),
-        'maxCostUsd': _usd(stima['limiteSuperioreUSD']),
-        'fitsBudget': fits_budget,
-        'remainingBudgetUsd': _usd(remaining_budget),
-        'warnings': warnings,
-        'crossValidation': {
-            'enabled': has_val,
-            'provider': (stima['validatore'] or {}).get('fornitore'),
+    return _serializza_stima_quiz(
+        {
+            'blockIds': [b['id'] for b in selezione['blocks']],
+            'estimatedInputTokens': stima['tokenIngressoMassimi'],
+            'estimatedOutputTokens': stima['tokenUscitaMassimi'],
+            'expectedCostUsd': _usd(stima['costoAttesoUSD']),
+            'maxCostUsd': _usd(stima['limiteSuperioreUSD']),
+            'fitsBudget': fits_budget,
+            'remainingBudgetUsd': _usd(remaining_budget),
+            'warnings': warnings,
+            'crossValidation': {
+                'enabled': has_val,
+                'provider': (stima['validatore'] or {}).get('fornitore'),
+            },
         },
-    }
+        is_admin=is_admin,
+    )
 
 
-@router.post('/extractions/{identifier}/concept-tree/quiz', response_model=BranchQuizResponse, status_code=201)
+@router.post('/extractions/{identifier}/concept-tree/quiz', status_code=201)
 def generate_quiz(identifier: str, request: Request, body: BranchQuizRequest, response: Response) -> dict[str, Any]:
+    utente = getattr(request.state, 'utente', None)
+    richiedi_permesso(utente, 'mappa_concettuale')
+    is_admin = is_admin_utente(utente)
     store = get_user_store(request)
     extraction = read_record(store, identifier, 'extraction.json')
 
@@ -187,7 +143,7 @@ def generate_quiz(identifier: str, request: Request, body: BranchQuizRequest, re
     key = body.idempotencyKey or chiave_idempotenza(
         identifier, body.branchId, body.nodeId, body.treeHash, body.questionCount
     )
-    quiz_esistenti = leggi_quiz(store.root, identifier)
+    quiz_esistenti = leggi_quiz(store.root, identifier, store=store) if store.backend.is_remote else leggi_quiz(store.root, identifier)
     for q in quiz_esistenti:
         if q.get('idempotencyKey') == key:
             if q.get('branchId') != body.branchId or (q.get('nodeId') or None) != (body.nodeId or None):
@@ -200,7 +156,7 @@ def generate_quiz(identifier: str, request: Request, body: BranchQuizRequest, re
             except Exception:
                 pass
             response.status_code = 200
-            return {**q, 'cached': True, 'stale': stale}
+            return _serializza_risposta_quiz({**q, 'cached': True, 'stale': stale}, is_admin=is_admin)
 
     # 2. Controllo mappa concettuale esistente e valida
     try:
@@ -228,7 +184,7 @@ def generate_quiz(identifier: str, request: Request, body: BranchQuizRequest, re
             raise HTTPException(404, {'code': 'BRANCH_NOT_FOUND', 'message': str(error)}) from error
         if error.code == 'no_source_blocks':
             raise HTTPException(422, {'code': 'NO_SOURCE_BLOCKS', 'message': str(error)}) from error
-        raise _generation_http_error(error) from error
+        raise _generation_http_error(error, is_admin=is_admin) from error
 
     # 4. Generazione con guardia di spesa e lock
     provider = getattr(request.app.state, 'generation_provider', None)
@@ -241,7 +197,7 @@ def generate_quiz(identifier: str, request: Request, body: BranchQuizRequest, re
     if body.nodeId and nodi_prompt:
         titolo = f"{titolo} — {nodi_prompt[0].get('title', '')}"
 
-    scope = scope_spesa(getattr(request.state, 'utente', None))
+    scope = scope_spesa(utente)
     try:
         esito = genera_quiz_ramo_con_tetto(
             extraction,
@@ -260,14 +216,11 @@ def generate_quiz(identifier: str, request: Request, body: BranchQuizRequest, re
             scope=scope,
         )
     except SpesaRifiuto as rifiuto:
-        detail = {'code': rifiuto.code, 'message': str(rifiuto)}
-        if getattr(rifiuto, 'scope', None):
-            detail['scope'] = rifiuto.scope
-        raise HTTPException(rifiuto.status, detail) from rifiuto
+        raise _spesa_rifiuto_http(rifiuto, is_admin=is_admin) from rifiuto
     except GenerationError as error:
         if error.code == 'generation_in_progress':
             raise HTTPException(409, {'code': 'generation_in_progress', 'message': str(error)}) from error
-        raise _generation_http_error(error) from error
+        raise _generation_http_error(error, is_admin=is_admin) from error
 
     if 'cached_record' in esito:
         cached_rec = esito['cached_record']
@@ -279,7 +232,7 @@ def generate_quiz(identifier: str, request: Request, body: BranchQuizRequest, re
         except Exception:
             pass
         response.status_code = 200
-        return {**cached_rec, 'cached': True, 'stale': stale}
+        return _serializza_risposta_quiz({**cached_rec, 'cached': True, 'stale': stale}, is_admin=is_admin)
 
     # 5. Costruzione del record da persistere
     sources = [
@@ -308,16 +261,22 @@ def generate_quiz(identifier: str, request: Request, body: BranchQuizRequest, re
         'crossValidation': esito.get('crossValidation', {'enabled': False, 'provider': None}),
     }
 
-    aggiungi_quiz(store.root, identifier, record_quiz)
-    return record_quiz
+    if store.backend.is_remote:
+        aggiungi_quiz(store.root, identifier, record_quiz, store=store)
+    else:
+        aggiungi_quiz(store.root, identifier, record_quiz)
+    return _serializza_risposta_quiz(record_quiz, is_admin=is_admin)
 
 
-@router.get('/extractions/{identifier}/concept-tree/quiz', response_model=list[BranchQuizResponse], status_code=200)
+@router.get('/extractions/{identifier}/concept-tree/quiz', status_code=200)
 def list_quizzes(
     identifier: str,
     request: Request,
     branchId: str | None = Query(default=None),
 ) -> list[dict[str, Any]]:
+    utente = getattr(request.state, 'utente', None)
+    richiedi_permesso(utente, 'mappa_concettuale')
+    is_admin = is_admin_utente(utente)
     store = get_user_store(request)
     current_tree_hash = ''
     try:
@@ -326,23 +285,24 @@ def list_quizzes(
     except Exception:
         pass
 
-    quizzes = leggi_quiz(store.root, identifier)
+    quizzes = leggi_quiz(store.root, identifier, store=store) if store.backend.is_remote else leggi_quiz(store.root, identifier)
     risultati = []
     for q in quizzes:
         if branchId and q.get('branchId') != branchId:
             continue
         q_copy = dict(q)
         q_copy['stale'] = bool(current_tree_hash and q.get('treeHash') != current_tree_hash)
-        risultati.append(q_copy)
+        risultati.append(_serializza_risposta_quiz(q_copy, is_admin=is_admin))
 
     return risultati
 
 
 @router.delete('/extractions/{identifier}/concept-tree/quiz/{quiz_id}', status_code=200)
 def delete_quiz(identifier: str, quiz_id: str, request: Request) -> dict[str, bool]:
+    richiedi_permesso(getattr(request.state, 'utente', None), 'mappa_concettuale')
     store = get_user_store(request)
     read_record(store, identifier, 'extraction.json')
-    rimosso = elimina_quiz(store.root, identifier, quiz_id)
+    rimosso = elimina_quiz(store.root, identifier, quiz_id, store=store) if store.backend.is_remote else elimina_quiz(store.root, identifier, quiz_id)
     if not rimosso:
         raise HTTPException(404, {'code': 'QUIZ_NOT_FOUND', 'message': f'Quiz {quiz_id} non trovato.'})
     return {'ok': True}

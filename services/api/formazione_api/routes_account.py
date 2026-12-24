@@ -1,32 +1,35 @@
-"""Rotte per la gestione dell'account utente (GET /me, PATCH /me, GET /auth/config)."""
+"""Rotte account, materiali, policy e quote mensili (GET/PATCH/DELETE /me, /account/materials, /account/policy)."""
 from __future__ import annotations
 
 import logging
-import shutil
 from pathlib import Path
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from pydantic import BaseModel, Field
 
 from .account.auth import utente_corrente
-from .account.config import (
-    get_default_piano,
-    get_limite_corsi_default,
-    get_supabase_url,
-    is_auth_required,
-)
+from .account.config import get_supabase_url, is_auth_required
 from .account.corsi import elenco_corsi_utente, elimina_corso_utente
 from .account.db import resolve_db_path
+from .account.materiali import MAX_PAGE_LIMIT, elenca_materiali_paginati
 from .account.modelli import PatchMeRichiesta, Utente, UtenteVista
-from .account.repo_utenti import aggiorna_nome_visualizzato, conta_corsi_utente, elimina_utente_completo
+from .account.policy import is_admin_utente, piano_effettivo_utente, policy_per_utente
+from .account.quote_mensili import consuma_quiz_piano, ottieni_quota_mensile
+from .account.repo_utenti import aggiorna_nome_visualizzato, elimina_utente_completo
 from .storage import get_user_store
 
 router = APIRouter(tags=["account"])
 public_router = APIRouter(tags=["auth"])
 
 
+class QuizUsageRequest(BaseModel):
+    quantita: int = Field(default=1, ge=1, le=50)
+
+
 def _conta_corsi_reali(root: Path) -> int:
-    """Conta le estrazioni reali presenti sul file system locale."""
     try:
-        return len(list(root.glob("*.extracted.json")))
+        return len(list(root.glob("*.extraction.json")))
     except Exception:
         return 0
 
@@ -49,9 +52,12 @@ def get_auth_config() -> dict[str, str | bool | None]:
 @router.get("/account/me", response_model=UtenteVista)
 @router.get("/me", response_model=UtenteVista)
 def get_me(request: Request, utente: Utente = Depends(utente_corrente)) -> UtenteVista:
-    """Restituisce la vista dell'utente corrente e i limiti applicati."""
+    """Restituisce la vista autorevole dell'utente corrente, ruolo admin, policy e quota mensile."""
     store = getattr(request.app.state, "store", None)
     base_dir = store.base_root if store else None
+    pol = policy_per_utente(utente)
+    admin = is_admin_utente(utente)
+    piano = piano_effettivo_utente(utente)
 
     if not is_auth_required():
         corsi_usati = _conta_corsi_reali(store.root) if store else 0
@@ -59,38 +65,91 @@ def get_me(request: Request, utente: Utente = Depends(utente_corrente)) -> Utent
             user_id="local",
             email=None,
             nome_visualizzato="Utente Locale",
-            piano_effettivo=get_default_piano(),
+            piano_effettivo=piano,
+            is_admin=admin,
             limite_base=None,
             corsi_extra_referral=0,
             limite_effettivo=None,
             corsi_usati=corsi_usati,
             auth_required=False,
+            permessi=pol.permessi.model_dump(),
+            quota_mensile=None,
         )
 
     db_path = resolve_db_path(base_dir)
-    corsi_usati = conta_corsi_utente(db_path, utente.user_id)
-    piano_effettivo = utente.piano or get_default_piano()
-
-    if utente.limite_corsi is not None:
-        limite_base = utente.limite_corsi
-    elif piano_effettivo == "pro":
-        limite_base = None
-    else:
-        limite_base = get_limite_corsi_default()
-
-    limite_effettivo = None if limite_base is None else (limite_base + utente.corsi_extra_referral)
+    quota = ottieni_quota_mensile(db_path, utente)
 
     return UtenteVista(
         user_id=utente.user_id,
         email=utente.email,
         nome_visualizzato=utente.nome_visualizzato,
-        piano_effettivo=piano_effettivo,
-        limite_base=limite_base,
-        corsi_extra_referral=utente.corsi_extra_referral,
-        limite_effettivo=limite_effettivo,
-        corsi_usati=corsi_usati,
+        piano_effettivo=piano,
+        is_admin=admin,
+        limite_base=quota.limite_mensile_base,
+        corsi_extra_referral=quota.corsi_extra_referral,
+        limite_effettivo=quota.limite_mensile_effettivo,
+        corsi_usati=quota.corsi_usati_mese,
         auth_required=True,
+        permessi=pol.permessi.model_dump(),
+        quota_mensile=quota.model_dump(),
     )
+
+
+@router.get("/account/policy")
+def get_account_policy(
+    request: Request,
+    utente: Utente = Depends(utente_corrente),
+) -> dict[str, Any]:
+    """Policy centralizzata del piano e stato quota mensile per sincronizzazione frontend/server."""
+    store = getattr(request.app.state, "store", None)
+    base_dir = store.base_root if store else None
+    pol = policy_per_utente(utente)
+    quota = ottieni_quota_mensile(base_dir, utente) if is_auth_required() else None
+    return {
+        "policy": pol.model_dump(),
+        "quota": quota.model_dump() if quota else None,
+    }
+
+
+@router.post("/account/quiz-usage")
+def post_quiz_usage(
+    body: QuizUsageRequest,
+    request: Request,
+    utente: Utente = Depends(utente_corrente),
+) -> dict[str, Any]:
+    """Applica lato server il limite quiz mensile configurato per il piano Base (C1/C4)."""
+    store = getattr(request.app.state, "store", None)
+    base_dir = store.base_root if store else None
+    return consuma_quiz_piano(base_dir, utente, quantita=body.quantita)
+
+
+@router.get("/account/materials")
+def get_account_materials(
+    request: Request,
+    utente: Utente = Depends(utente_corrente),
+    q: str | None = Query(default=None, max_length=120),
+    kind: str | None = Query(default=None, max_length=32),
+    status_filter: str | None = Query(default=None, alias="status", max_length=32),
+    limit: int = Query(default=20, ge=1, le=MAX_PAGE_LIMIT),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
+    """Restituisce 'I tuoi materiali' con paginazione server-side stabile, ricerca e filtri (M8)."""
+    store = getattr(request.app.state, "store", None)
+    base_dir = store.base_root if store else None
+    user_store = get_user_store(request, utente) if store is not None else None
+    if user_store is not None:
+        page = elenca_materiali_paginati(
+            user_store,
+            q=q,
+            kind=kind,
+            status=status_filter,
+            limit=limit,
+            offset=offset,
+        )
+    else:
+        page = {"materials": [], "total": 0, "limit": limit, "offset": offset, "hasMore": False, "nextOffset": None}
+    quota = ottieni_quota_mensile(base_dir, utente).model_dump() if is_auth_required() else None
+    return {**page, "quota": quota}
 
 
 @router.patch("/me")
@@ -131,9 +190,8 @@ def get_account_courses(
     base_dir = store.base_root if store else None
     db_path = resolve_db_path(base_dir)
     user_id = utente.user_id if is_auth_required() else "local"
-    if is_auth_required() and utente and utente.user_id != "local" and store is not None:
-        store = store.per_utente(utente.user_id)
-    return {"courses": elenco_corsi_utente(db_path, user_id, store=store)}
+    user_store = get_user_store(request, utente) if store is not None else None
+    return {"courses": elenco_corsi_utente(db_path, user_id, store=user_store)}
 
 
 @router.delete("/account/courses/{extraction_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -142,7 +200,7 @@ def delete_account_course(
     request: Request,
     utente: Utente = Depends(utente_corrente),
 ) -> Response:
-    """Elimina un corso dall'account dell'utente corrente e rimuove i relativi file su disco."""
+    """Elimina un corso dall'account dell'utente corrente e rimuove i relativi file."""
     store = getattr(request.app.state, "store", None)
     base_dir = store.base_root if store else None
     db_path = resolve_db_path(base_dir)
@@ -166,7 +224,7 @@ def delete_me(
     request: Request,
     utente: Utente = Depends(utente_corrente),
 ) -> Response:
-    """Elimina completamente l'account dell'utente corrente e cancella i suoi file su disco."""
+    """Elimina completamente l'account dell'utente corrente e cancella tutti i suoi oggetti."""
     if not is_auth_required() or utente.user_id == "local":
         raise HTTPException(
             status_code=409,
@@ -180,23 +238,15 @@ def delete_me(
     base_dir = store.base_root if store else None
     db_path = resolve_db_path(base_dir)
 
-    # 1. Eliminazione dati da SQLite e inserimento in utenti_eliminati
     elimina_utente_completo(db_path, utente.user_id)
 
-    # 2. Rimozione fisica della cartella dati utente su disco
     user_store = get_user_store(request, utente)
-    if user_store and user_store.root.exists():
-        # Salvaguardia: non cancellare mai base_root
-        if store and user_store.root != store.base_root:
-            shutil.rmtree(user_store.root, ignore_errors=True)
+    if user_store:
+        user_store.delete_all_user_data()
 
-    # 3. Credenziali sul servizio di autenticazione esterno: non cancellabili
-    #    con la sola chiave client. Si registra una richiesta per l'amministratore.
     logging.getLogger(__name__).warning(
         "Richiesta eliminazione credenziali auth per utente %s: "
         "rimozione da completare dall'amministratore sul servizio di autenticazione.",
         utente.user_id,
     )
-
     return Response(status_code=status.HTTP_204_NO_CONTENT)
-

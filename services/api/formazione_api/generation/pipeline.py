@@ -95,20 +95,54 @@ def _chiama_provider_con_dimezzamento(chunk, provider, dimezzamenti: int = 0) ->
         raise
 
 
+def _e_errore_schema_400(error: BaseException) -> bool:
+    """Riconosce SOLO un 400 del provider dovuto a structured output non conforme allo schema JSON."""
+    if not isinstance(error, GenerationError) or error.code != 'provider_error':
+        return False
+    causa = error.causa if isinstance(error.causa, dict) else {}
+    if causa.get('statoHttp') != 400:
+        return False
+    testo = f"{causa.get('codice') or ''} {causa.get('messaggio') or ''} {error}".lower()
+    indicatori = ('json_validate_failed', 'does not match the expected schema', 'jsonschema:', 'failed_generation')
+    return any(ind in testo for ind in indicatori)
+
+
+def _chunk_correttivo_schema(chunk: Chunk) -> Chunk:
+    """Aggiunge una nota correttiva esplicita senza alterare il contenuto delle fonti originali."""
+    nota = SourcePiece(
+        chunk.pieces[0].source_id,
+        0,
+        0,
+        "\n\n[CORREZIONE SCHEMA: ogni elemento di questions deve avere prompt non vuoto (prompt.strip() non vuoto, "
+        "mai stringa vuota o soli spazi), explanation non vuota e sourceRefs non vuoti. Non inventare fonti.]\n",
+    )
+    return Chunk(chunk.id, chunk.pieces + (nota,))
+
+
 def _genera_blocco(i: int, chunk, provider, validator, questions_per_check: int | None = None,
                    passing_score_check: int | None = None, passing_score_gate: int | None = None,
                    fine_capitolo: bool = True, exam_mode: str = 'auto',
-                   max_attempts: int | None = None) -> dict:
+                   max_attempts: int | None = None, verifica_lease=None) -> dict:
     """Il blocco in posizione i: chiamata al fornitore (con un secondo tentativo per una bozza non
-    valida), regole di qualità, validatore incrociato. Restituisce la voce del blocco, la stessa
-    conservata per la ripresa: modulo, domande con i loro id, obiettivi, copertura, scarti, usage."""
+    valida o per errore schema 400 mirato), regole di qualità, validatore incrociato."""
     draft, usage, domande = None, [], []
+    schema_retried = False
     for attempt in range(2):
+        if verifica_lease is not None and verifica_lease():
+            raise GenerationError(
+                'generation_lease_lost',
+                'Coordinamento generazione perso durante l’elaborazione: riprova per riprendere dai blocchi salvati.',
+            )
+        target_chunk = _chunk_correttivo_schema(chunk) if schema_retried else chunk
         try:
-            draft, uso = _chiama_provider_con_dimezzamento(chunk, provider)
+            draft, uso = _chiama_provider_con_dimezzamento(target_chunk, provider)
             usage.extend(uso)
             break
-        except GenerationError:
+        except GenerationError as error:
+            if not schema_retried and _e_errore_schema_400(error):
+                schema_retried = True
+                logger.warning('Errore schema 400 nel blocco %s: avvio 1 solo retry correttivo mirato', chunk.id)
+                continue
             raise
         except (ValidationError, ValueError) as error:
             logger.warning('Validazione bozza fallita nel blocco %s (tentativo %d/2): %s', chunk.id, attempt + 1, error)
@@ -241,7 +275,7 @@ def _genera_blocco(i: int, chunk, provider, validator, questions_per_check: int 
                 scarti=scarti_blocco, usage=usage)
 
 
-def generate(extraction: dict, provider=None, *, title='Corso dal documento', max_chars=8000, max_chunks=None, acknowledge_warnings: bool = False, validator=None, ripresa=None, questions_per_check: int | None = None, passing_score_check: int | None = None, passing_score_gate: int | None = None, exam_mode: str = 'auto', max_attempts: int | None = None, annullamento=None):
+def generate(extraction: dict, provider=None, *, title='Corso dal documento', max_chars=8000, max_chunks=None, acknowledge_warnings: bool = False, validator=None, ripresa=None, questions_per_check: int | None = None, passing_score_check: int | None = None, passing_score_gate: int | None = None, exam_mode: str = 'auto', max_attempts: int | None = None, annullamento=None, verifica_lease=None, on_progress=None):
     """Draft generation. No partial course returned on any failed chunk.
 
     `max_chars` / `max_chunks`: tetti opzionali. Predefiniti della versione di sviluppo (richiesta
@@ -304,6 +338,11 @@ def generate(extraction: dict, provider=None, *, title='Corso dal documento', ma
     modules, questions, objectives, coverage, usage_calls, scarti = [], [], [], [], [], []
     try:
         for i, chunk in enumerate(chunks, 1):
+            if verifica_lease is not None and verifica_lease():
+                raise GenerationError(
+                    'generation_lease_lost',
+                    'Coordinamento generazione perso durante l’elaborazione: riprova per riprendere dai blocchi salvati.',
+                )
             if annullamento is not None and annullamento():
                 raise GenerationError('cancelled',
                                       'Generazione interrotta su richiesta: i blocchi già salvati restano riutilizzabili.')
@@ -311,10 +350,13 @@ def generate(extraction: dict, provider=None, *, title='Corso dal documento', ma
             if voce is None:
                 voce = _genera_blocco(i, chunk, provider, validator, questions_per_check=questions_per_check,
                                       passing_score_check=passing_score_check, passing_score_gate=passing_score_gate,
-                                      fine_capitolo=fine_capitolo[i - 1], exam_mode=exam_mode, max_attempts=max_attempts)
+                                      fine_capitolo=fine_capitolo[i - 1], exam_mode=exam_mode, max_attempts=max_attempts,
+                                      verifica_lease=verifica_lease)
                 # Subito, prima del blocco successivo: il blocco pagato sopravvive anche a un processo morto.
                 if ripresa is not None:
                     ripresa.conserva(i, chunk, voce)
+            if on_progress is not None:
+                on_progress(i, len(chunks))
             modules.append(voce['modulo'])
             questions.extend(voce['domande'])
             objectives.extend(voce['obiettivi'])
@@ -323,6 +365,8 @@ def generate(extraction: dict, provider=None, *, title='Corso dal documento', ma
             usage_calls.extend(voce['usage'])
     except GenerationError as error:
         if ripresa is not None:
+            if error.resume_at or error.retry_after_seconds:
+                ripresa.registra_attesa(error.resume_at, error.retry_after_seconds)
             error.ripresa = ripresa.stato()
         raise
     try:

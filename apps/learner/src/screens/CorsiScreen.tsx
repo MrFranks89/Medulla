@@ -12,6 +12,7 @@ import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
 import { deleteAccountCourse, getAccountCourses, type AccountCourseItem } from '../api/account';
 import { recoverDraft, type Draft } from '../api/generation';
 import { Button, Card, Notice, colors } from '../components/ui';
+import { notifyAccountDataChanged, subscribeAccountDataChanged } from '../state/accountEvents';
 
 export interface CorsiScreenProps {
   onOpenCourse: (draft: Draft) => void;
@@ -54,6 +55,9 @@ export function CorsiScreen({ onOpenCourse, onNavigateMaterials }: CorsiScreenPr
 
   useEffect(() => {
     void loadCourses();
+    return subscribeAccountDataChanged((source) => {
+      if (source !== 'courses-delete') void loadCourses();
+    });
   }, [loadCourses]);
 
   async function handleOpen(course: AccountCourseItem) {
@@ -83,6 +87,7 @@ export function CorsiScreen({ onOpenCourse, onNavigateMaterials }: CorsiScreenPr
         await deleteAccountCourse(course.extractionId);
         setCourses((prev) => prev.filter((c) => c.extractionId !== course.extractionId));
         setSelectedId((prev) => (prev === course.extractionId ? null : prev));
+        notifyAccountDataChanged('courses-delete');
       } catch (e) {
         setError(e instanceof Error ? e.message : 'Impossibile eliminare il corso.');
       } finally {

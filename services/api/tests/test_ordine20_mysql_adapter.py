@@ -58,6 +58,10 @@ class _MockPyMySQLCursor:
         return q
 
     def execute(self, sql: str, params=None):
+        stripped = sql.strip().upper()
+        if stripped.startswith("ALTER TABLE") and "MODIFY COLUMN" in stripped:
+            self.rowcount = 0
+            return
         adapted = self._adapt_sql(sql)
         if params is None:
             self._cur.execute(adapted)
