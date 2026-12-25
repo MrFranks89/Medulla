@@ -66,6 +66,8 @@ def create_app(storage_dir=None):
 
     app = FastAPI(title='Medulla — API', version='0.1.0')
     app.state.env_file = env_file
+    # Se None, il webhook risolve il provider corrente tramite create_email_provider() (mai falso 'sent').
+    app.state.email_provider = None
     default_root = Path(__file__).resolve().parents[3] / 'var' / 'api'
     target_storage = storage_dir or os.environ.get('FORMAZIONE_DATA_DIR', default_root)
     app.state.store = Store(target_storage)

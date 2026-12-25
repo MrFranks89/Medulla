@@ -72,7 +72,7 @@ def test_mysql_ddl_usa_innodb_utf8mb4_prefisso_medulla_e_pk_composta():
     assert "M_corsi" not in all_sql
     assert "sconto_percentuale INT NOT NULL DEFAULT 50" not in all_sql
     assert "DEFAULT 50," not in all_sql
-    assert [v for v, _, _ in MYSQL_MIGRAZIONI] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    assert [v for v, _, _ in MYSQL_MIGRAZIONI] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
 
 
 def test_translate_sql_for_mysql():

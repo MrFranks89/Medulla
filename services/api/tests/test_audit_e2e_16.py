@@ -352,7 +352,7 @@ def test_04_backend_migrazioni_001_010_e_storage_factory(
         vers = [int(r["version"]) for r in conn.execute("SELECT version FROM schema_version ORDER BY version").fetchall()]
     finally:
         conn.close()
-    assert vers == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    assert vers == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
 
     monkeypatch.setenv("STORAGE_BACKEND", "supabase")
     monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "audit-fake-key")

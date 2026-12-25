@@ -10,7 +10,12 @@ from typing import Any
 
 from .db import DB_OPERATIONAL_ERRORS, applica_migrazioni, db_transaction, open_db, resolve_db_path
 from .email_adapters import PermanentEmailError, create_email_provider
-from .email_outbox import EmailProvider, sanifica_errore_email
+from .email_outbox import (
+    EmailProvider,
+    EmailProviderDisabledError,
+    NoopEmailProvider,
+    sanifica_errore_email,
+)
 
 logger = logging.getLogger("formazione_api.email_worker")
 
@@ -74,6 +79,28 @@ def claim_outbox_batch(
         conn.close()
 
 
+def _annota_pending_non_inviabili(db_target: Path | str | None, messaggio: str) -> int:
+    """Annota le email pendenti con errore diagnostico visibile ad admin senza mai marcarle 'sent'."""
+    conn = open_db(resolve_db_path(db_target))
+    try:
+        try:
+            with db_transaction(conn):
+                cur = conn.execute(
+                    """
+                    UPDATE email_outbox
+                    SET ultimo_errore = ?
+                    WHERE stato = 'pending' AND (ultimo_errore IS NULL OR ultimo_errore = '')
+                    """,
+                    (messaggio[:300],),
+                )
+                return int(cur.rowcount or 0)
+        except DB_OPERATIONAL_ERRORS:
+            applica_migrazioni(conn)
+            return 0
+    finally:
+        conn.close()
+
+
 def process_outbox_worker_tick(
     db_target: Path | str | None,
     *,
@@ -85,7 +112,23 @@ def process_outbox_worker_tick(
 ) -> dict[str, int]:
     """Esegue un ciclo di invio atomico: 2 worker concorrenti non inviano mai la stessa email."""
     wid = worker_id or f"worker-{uuid.uuid4().hex[:10]}"
-    prov = provider or create_email_provider()
+    if provider is not None:
+        prov = provider
+    else:
+        try:
+            prov = create_email_provider()
+        except (PermanentEmailError, ValueError) as exc:
+            err_safe = sanifica_errore_email(exc)
+            logger.warning("email_outbox_worker: provider email non valido o incompleto: %s", err_safe)
+            _annota_pending_non_inviabili(db_target, err_safe)
+            return {"claimed": 0, "sent": 0, "retry_wait": 0, "failed": 0}
+
+    if isinstance(prov, NoopEmailProvider):
+        msg = "EMAIL_PROVIDER_NOT_CONFIGURED: invio disabilitato (EMAIL_PROVIDER=noop)."
+        logger.info("email_outbox_worker: skip dispatch (EMAIL_PROVIDER=noop; messaggi lasciati pending).")
+        _annota_pending_non_inviabili(db_target, msg)
+        return {"claimed": 0, "sent": 0, "retry_wait": 0, "failed": 0}
+
     now = _utc(now_utc)
     now_iso = now.isoformat()
 
@@ -125,6 +168,22 @@ def process_outbox_worker_tick(
             finally:
                 conn.close()
             sent_count += 1
+        except EmailProviderDisabledError as exc:
+            err_safe = sanifica_errore_email(exc)
+            conn = open_db(resolve_db_path(db_target))
+            try:
+                with db_transaction(conn):
+                    conn.execute(
+                        """
+                        UPDATE email_outbox
+                        SET stato = 'pending', ultimo_errore = ?,
+                            locked_by = NULL, locked_until = NULL
+                        WHERE id = ? AND locked_by = ?
+                        """,
+                        (err_safe, item["id"], wid),
+                    )
+            finally:
+                conn.close()
         except PermanentEmailError as exc:
             err_safe = sanifica_errore_email(exc)
             conn = open_db(resolve_db_path(db_target))

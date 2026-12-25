@@ -47,7 +47,7 @@ POSTGRES_MIGRAZIONE_008: list[str] = [
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_medulla_audit_piano_user ON medulla_audit_cambi_piano (user_id, creato_il)",
-    "ALTER TABLE medulla_voucher ADD COLUMN IF NOT EXISTS source_referral_id VARCHAR(64) NULL",
+    "ALTER TABLE medulla_voucher ADD COLUMN IF NOT EXISTS source_referral_id VARCHAR(160) NULL",
     "ALTER TABLE medulla_voucher ADD COLUMN IF NOT EXISTS invited_user_id VARCHAR(64) NULL",
     "ALTER TABLE medulla_voucher ADD COLUMN IF NOT EXISTS selected_mode VARCHAR(48) NULL",
     "ALTER TABLE medulla_voucher ADD COLUMN IF NOT EXISTS target_billing_period VARCHAR(16) NULL",
@@ -76,7 +76,7 @@ MYSQL_MIGRAZIONE_008: list[str] = [
         INDEX idx_medulla_audit_piano_user (user_id, creato_il)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     """,
-    "ALTER TABLE medulla_voucher ADD COLUMN source_referral_id VARCHAR(64) NULL",
+    "ALTER TABLE medulla_voucher ADD COLUMN source_referral_id VARCHAR(160) NULL",
     "ALTER TABLE medulla_voucher ADD COLUMN invited_user_id VARCHAR(64) NULL",
     "ALTER TABLE medulla_voucher ADD COLUMN selected_mode VARCHAR(48) NULL",
     "ALTER TABLE medulla_voucher ADD COLUMN target_billing_period VARCHAR(16) NULL",

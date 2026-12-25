@@ -11,6 +11,7 @@ from .migrazioni_007 import MYSQL_MIGRAZIONE_007, TABLE_MAP_007
 from .migrazioni_008 import MYSQL_MIGRAZIONE_008, TABLE_MAP_008
 from .migrazioni_009 import MYSQL_MIGRAZIONE_009, TABLE_MAP_009
 from .migrazioni_010 import MYSQL_MIGRAZIONE_010
+from .migrazioni_011 import MYSQL_MIGRAZIONE_011
 from .mysql_pool import (
     MySQLConfig,
     MySQLConnectionPool,
@@ -182,6 +183,7 @@ MYSQL_MIGRAZIONI: list[tuple[int, str, list[str]]] = [
     (8, "008_voucher_v2_e_audit_piano", MYSQL_MIGRAZIONE_008),
     (9, "009_outbox_lease_e_draft_jobs", MYSQL_MIGRAZIONE_009),
     (10, "010_allineamento_constraint_voucher_email", MYSQL_MIGRAZIONE_010),
+    (11, "011_source_referral_id_varchar_160", MYSQL_MIGRAZIONE_011),
 ]
 
 

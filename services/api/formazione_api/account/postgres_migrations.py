@@ -9,6 +9,7 @@ from .migrazioni_007 import POSTGRES_MIGRAZIONE_007
 from .migrazioni_008 import POSTGRES_MIGRAZIONE_008
 from .migrazioni_009 import POSTGRES_MIGRAZIONE_009
 from .migrazioni_010 import POSTGRES_MIGRAZIONE_010
+from .migrazioni_011 import POSTGRES_MIGRAZIONE_011
 
 POSTGRES_MIGRAZIONE_001: list[str] = [
     """
@@ -165,6 +166,7 @@ POSTGRES_MIGRAZIONI: list[tuple[int, str, list[str]]] = [
     (8, "008_voucher_v2_e_audit_piano", POSTGRES_MIGRAZIONE_008),
     (9, "009_outbox_lease_e_draft_jobs", POSTGRES_MIGRAZIONE_009),
     (10, "010_allineamento_constraint_voucher_email", POSTGRES_MIGRAZIONE_010),
+    (11, "011_source_referral_id_varchar_160", POSTGRES_MIGRAZIONE_011),
 ]
 
 

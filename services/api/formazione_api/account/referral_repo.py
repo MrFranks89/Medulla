@@ -77,15 +77,27 @@ def registra_accesso_recente(
     adesso_dt = datetime.now(timezone.utc)
     adesso_iso = adesso_dt.isoformat()
 
+    clausole: list[str] = ["user_id = ?"]
+    parametri: list[Any] = [user_id]
+    if device_hash is None:
+        clausole.append("device_hash IS NULL")
+    else:
+        clausole.append("device_hash = ?")
+        parametri.append(device_hash)
+
+    if ip_hash is None:
+        clausole.append("ip_hash IS NULL")
+    else:
+        clausole.append("ip_hash = ?")
+        parametri.append(ip_hash)
+
     riga = conn.execute(
-        """
+        f"""
         SELECT visto_il FROM accessi_recenti
-        WHERE user_id = ?
-          AND ((device_hash = ?) OR (device_hash IS NULL AND ? IS NULL))
-          AND ((ip_hash = ?) OR (ip_hash IS NULL AND ? IS NULL))
+        WHERE {' AND '.join(clausole)}
         ORDER BY visto_il DESC LIMIT 1
         """,
-        (user_id, device_hash, device_hash, ip_hash, ip_hash),
+        tuple(parametri),
     ).fetchone()
 
     if riga:

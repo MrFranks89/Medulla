@@ -44,11 +44,18 @@ class MockEmailProvider:
         self.sent.append({"to": to_email, "subject": subject, "body": body_text})
 
 
+class EmailProviderDisabledError(RuntimeError):
+    """Sollevata quando il provider email è disabilitato (noop) e non deve mai produrre falsi 'sent'."""
+
+
 class NoopEmailProvider:
-    """Provider di default sicuro: non invia email reali se non configurato esplicitamente."""
+    """Provider di default sicuro: non invia email reali e non marca mai i messaggi come inviati."""
 
     def send(self, *, to_email: str, subject: str, body_text: str) -> None:
-        logger.info("email_outbox.noop: destinatario registrato senza invio reale (subject=%s)", subject)
+        logger.warning("email_outbox.noop: invio disabilitato (EMAIL_PROVIDER=noop, subject=%s)", subject)
+        raise EmailProviderDisabledError(
+            "EMAIL_PROVIDER_NOT_CONFIGURED: invio email disabilitato (EMAIL_PROVIDER=noop)."
+        )
 
 
 def sanifica_errore_email(exc: BaseException) -> str:
@@ -288,76 +295,23 @@ def processa_outbox_email(
     max_batch: int = 20,
     now_utc: datetime | None = None,
 ) -> dict[str, int]:
-    """Spedisce i messaggi pendenti/retry in email_outbox con backoff e tetto max_tentativi."""
-    prov = provider or NoopEmailProvider()
-    now_dt = now_utc or datetime.now(timezone.utc)
-    now_iso = now_dt.isoformat()
-    conn = open_db(resolve_db_path(db_target))
-    try:
-        try:
-            rows = conn.execute(
-                """
-                SELECT * FROM email_outbox
-                WHERE stato IN ('pending', 'retry_wait')
-                  AND (prossimo_tentativo_il IS NULL OR prossimo_tentativo_il <= ?)
-                ORDER BY id ASC
-                LIMIT ?
-                """,
-                (now_iso, max_batch),
-            ).fetchall()
-        except DB_OPERATIONAL_ERRORS:
-            applica_migrazioni(conn)
-            rows = []
+    """Spedisce i messaggi pendenti/retry tramite il motore atomico con lease e factory reale.
 
-        sent_count = 0
-        retry_count = 0
-        failed_count = 0
+    Se `provider` è None usa `create_email_provider()` (mai falso 'sent' con noop o config invalida).
+    """
+    from .email_outbox_worker import process_outbox_worker_tick
 
-        for row in rows:
-            item = dict(row)
-            tentativi = int(item["tentativi"]) + 1
-            max_t = int(item["max_tentativi"])
-            try:
-                prov.send(
-                    to_email=item["destinatario_email"],
-                    subject=item["oggetto"],
-                    body_text=item["corpo_testo"],
-                )
-                with db_transaction(conn):
-                    conn.execute(
-                        """
-                        UPDATE email_outbox
-                        SET stato = 'sent', tentativi = ?, ultimo_errore = NULL,
-                            prossimo_tentativo_il = NULL, inviato_il = ?
-                        WHERE id = ?
-                        """,
-                        (tentativi, now_iso, item["id"]),
-                    )
-                sent_count += 1
-            except Exception as exc:
-                err_safe = sanifica_errore_email(exc)
-                if tentativi >= max_t:
-                    nuovo_stato = "failed"
-                    next_try = None
-                    failed_count += 1
-                else:
-                    nuovo_stato = "retry_wait"
-                    backoff_s = min(3600, 30 * (2 ** (tentativi - 1)))
-                    next_try = (now_dt + timedelta(seconds=backoff_s)).isoformat()
-                    retry_count += 1
-                with db_transaction(conn):
-                    conn.execute(
-                        """
-                        UPDATE email_outbox
-                        SET stato = ?, tentativi = ?, ultimo_errore = ?, prossimo_tentativo_il = ?
-                        WHERE id = ?
-                        """,
-                        (nuovo_stato, tentativi, err_safe, next_try, item["id"]),
-                    )
-
-        return {"sent": sent_count, "retry_wait": retry_count, "failed": failed_count}
-    finally:
-        conn.close()
+    res = process_outbox_worker_tick(
+        db_target,
+        provider=provider,
+        max_batch=max_batch,
+        now_utc=now_utc,
+    )
+    return {
+        "sent": int(res.get("sent", 0)),
+        "retry_wait": int(res.get("retry_wait", 0)),
+        "failed": int(res.get("failed", 0)),
+    }
 
 
 def elenca_outbox_email(db_target: Path | str | None, *, limit: int = 50) -> list[dict[str, Any]]:
