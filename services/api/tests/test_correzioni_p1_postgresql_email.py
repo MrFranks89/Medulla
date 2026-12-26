@@ -100,7 +100,7 @@ def test_p1_01_ddl_fresh_e_migrazione_011_postgres_mysql():
     assert sql_008_rb.find("RAISE EXCEPTION") < sql_008_rb.find("TYPE VARCHAR(64)")
 
     # Runtime migrations versione 11
-    assert [v for v, _, _ in POSTGRES_MIGRAZIONI] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    assert [v for v, _, _ in POSTGRES_MIGRAZIONI] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     assert any("ALTER COLUMN source_referral_id TYPE VARCHAR(160)" in s for s in POSTGRES_MIGRAZIONE_011)
     assert any("MODIFY COLUMN source_referral_id VARCHAR(160) NULL" in s for s in MYSQL_MIGRAZIONE_011)
 
@@ -151,8 +151,12 @@ def test_p1_01_conversione_pro_due_uuid_canonici_76_char_e_upgrade_da_v10(tmp_pa
         def execute(self, sql: str, params=None):
             executed_pg.append(sql)
             up = sql.strip().upper()
-            if up.startswith("DO $$") or (
-                "ALTER TABLE" in up and ("CONSTRAINT" in up or "ALTER COLUMN" in up)
+            if (
+                up.startswith(("DO $$", "REVOKE ", "DROP POLICY", "CREATE POLICY"))
+                or (
+                    "ALTER TABLE" in up
+                    and ("CONSTRAINT" in up or "ALTER COLUMN" in up or "ROW LEVEL SECURITY" in up)
+                )
             ):
                 return
             adapted = sql.replace("%s", "?")
@@ -211,7 +215,7 @@ def test_p1_01_conversione_pro_due_uuid_canonici_76_char_e_upgrade_da_v10(tmp_pa
         applica_migrazioni_postgres(pg_conn)
         assert any("ALTER COLUMN source_referral_id TYPE VARCHAR(160)" in s for s in executed_pg)
         vers = [int(r["version"]) for r in pg_conn.execute("SELECT version FROM medulla_schema_version ORDER BY version").fetchall()]
-        assert vers == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        assert vers == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     finally:
         pg_conn.close()
 

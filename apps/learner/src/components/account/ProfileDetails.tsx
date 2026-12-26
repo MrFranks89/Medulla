@@ -22,6 +22,7 @@ interface ProfileDetailsProps {
   onNavigateToReferral?: () => void;
   onNavigateToDuels?: () => void;
   onDeleteAccount?: () => Promise<void>;
+  hideAccountDeletion?: boolean;
 }
 
 export function ProfileDetails({
@@ -34,6 +35,7 @@ export function ProfileDetails({
   onNavigateToReferral,
   onNavigateToDuels,
   onDeleteAccount,
+  hideAccountDeletion = false,
 }: ProfileDetailsProps) {
   const { authRequired } = useAuthConfig();
   const [editingName, setEditingName] = useState(false);
@@ -225,7 +227,7 @@ export function ProfileDetails({
       )}
 
       {/* ELIMINAZIONE ACCOUNT */}
-      {authRequired && (
+      {authRequired && !hideAccountDeletion && (
         <AccountDeletionSection
           utente={utente}
           dark={dark}

@@ -14,6 +14,7 @@ export function ProfileCard({
   onNavigateToReferral,
   onNavigateToDuels,
   onDeleteAccount,
+  hideAccountDeletion = false,
   loading = false,
 }: ProfileCardProps) {
   const C = usePalette(),
@@ -23,6 +24,7 @@ export function ProfileCard({
 
   const isLocalMode =
     !authRequired || !utente || !utente.auth_required || utente.user_id === 'local';
+  const showAdminBadge = !isLocalMode && utente?.is_admin === true;
   const piano = utente?.piano_effettivo ?? 'base';
   const isPro = piano === 'pro';
   const isUltra = piano === 'ultra';
@@ -41,10 +43,22 @@ export function ProfileCard({
             {ACCOUNT_MICROCOPY['profile.title']}
           </Text>
         </View>
-        <View style={[styles.badge, isUltra || isPro ? styles.proBadge : styles.baseBadge]}>
-          <Text style={[styles.badgeText, isUltra || isPro ? styles.proBadgeText : styles.baseBadgeText]}>
-            {planLabel}
-          </Text>
+        <View style={styles.badgesGroup}>
+          <View style={[styles.badge, isUltra || isPro ? styles.proBadge : styles.baseBadge]}>
+            <Text style={[styles.badgeText, isUltra || isPro ? styles.proBadgeText : styles.baseBadgeText]}>
+              {planLabel}
+            </Text>
+          </View>
+          {showAdminBadge && (
+            <View
+              accessibilityLabel="Ruolo Amministratore"
+              style={[styles.badge, dark ? styles.adminBadgeDark : styles.adminBadge]}
+            >
+              <Text style={[styles.badgeText, dark ? styles.adminBadgeTextDark : styles.adminBadgeText]}>
+                Amministratore
+              </Text>
+            </View>
+          )}
         </View>
       </View>
 
@@ -84,6 +98,7 @@ export function ProfileCard({
           onNavigateToReferral={onNavigateToReferral}
           onNavigateToDuels={onNavigateToDuels}
           onDeleteAccount={onDeleteAccount}
+          hideAccountDeletion={hideAccountDeletion}
         />
       )}
     </View>
@@ -101,9 +116,17 @@ const styles = StyleSheet.create({
   },
   headerRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     marginBottom: 16,
+  },
+  badgesGroup: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
   },
   titleWithIcon: {
     flexDirection: 'row',
@@ -140,6 +163,26 @@ const styles = StyleSheet.create({
   },
   proBadgeText: {
     color: '#92400e',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  adminBadge: {
+    backgroundColor: '#e0e7ff',
+    borderWidth: 1,
+    borderColor: '#6366f1',
+  },
+  adminBadgeDark: {
+    backgroundColor: '#312e81',
+    borderWidth: 1,
+    borderColor: '#818cf8',
+  },
+  adminBadgeText: {
+    color: '#312e81',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  adminBadgeTextDark: {
+    color: '#e0e7ff',
     fontSize: 12,
     fontWeight: '700',
   },

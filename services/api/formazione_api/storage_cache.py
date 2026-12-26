@@ -134,11 +134,19 @@ class LocalMaterializeCache:
             self._total_bytes += size
         return target_path
 
-    def invalidate(self, *, user_id: str, identifier: str, suffix: str | None = None) -> int:
+    def invalidate(
+        self,
+        *,
+        user_id: str,
+        identifier: str | None = None,
+        suffix: str | None = None,
+    ) -> int:
         with self._lock:
             keys = [
                 k for k in self._entries
-                if k[0] == user_id and k[1] == identifier and (suffix is None or k[2] == suffix)
+                if k[0] == user_id
+                and (identifier is None or k[1] == identifier)
+                and (suffix is None or k[2] == suffix)
             ]
             for k in keys:
                 self._evict_entry(k, unlink_file=True)

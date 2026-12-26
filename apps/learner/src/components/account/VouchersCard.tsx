@@ -18,20 +18,19 @@ const STATO_LABEL: Record<VoucherItem['stato'], string> = {
 };
 
 function describeVoucher(v: VoucherItem): string {
-  const eur = `${((v.valore_centesimi ?? 500) / 100).toFixed(2).replace('.', ',')} €`;
   if (v.stato === 'attivo') {
-    return `Disponibile (${eur}): usalo sul prossimo rinnovo Ultra oppure regalalo a un utente Pro.`;
+    return 'Disponibile: usalo sul prossimo rinnovo Ultra oppure regalalo a un utente Pro.';
   }
   if (v.stato === 'riservato') {
     const periodo = v.target_billing_period ? ` (${v.target_billing_period})` : '';
-    return `Prenotato (${eur}) per il rinnovo del mese successivo${periodo}.`;
+    return `Prenotato per il rinnovo del mese successivo${periodo}.`;
   }
   if (v.stato === 'trasferito') {
     return v.ruolo_utente === 'beneficiario'
-      ? `Ricevuto (${eur}): scegli se usarlo sulla fee di entrata Pro o come credito sul mese successivo.`
-      : `Trasferito (${eur}) a un utente Pro.`;
+      ? 'Ricevuto: scegli se usarlo sulla fee di entrata Pro o come credito sul mese successivo.'
+      : 'Trasferito a un utente Pro.';
   }
-  return `Valore ${eur} · Stato: ${STATO_LABEL[v.stato]}`;
+  return `Stato: ${STATO_LABEL[v.stato]}`;
 }
 
 export function VouchersCard({
@@ -61,7 +60,7 @@ export function VouchersCard({
       await transferVoucherByEmail(voucherId, friendEmail);
       setFriendEmail('');
       setTargetVoucherId(null);
-      setFeedback('Voucher da 5,00 € trasferito all’utente Pro.');
+      setFeedback('Voucher trasferito all’utente Pro.');
       await onUpdated();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Trasferimento non riuscito.');
@@ -84,7 +83,7 @@ export function VouchersCard({
     setFeedback('');
     try {
       await reserveVoucherForRenewal(v.voucher_id, modalita, periodo);
-      setFeedback(`Voucher da 5,00 € prenotato per il rinnovo ${periodo}.`);
+      setFeedback(`Voucher prenotato per il rinnovo ${periodo}.`);
       await onUpdated();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Prenotazione non riuscita.');
@@ -99,7 +98,7 @@ export function VouchersCard({
     setFeedback('');
     try {
       await releaseVoucherReservation(voucherId);
-      setFeedback('Prenotazione annullata: il voucher da 5,00 € è di nuovo disponibile.');
+      setFeedback('Prenotazione annullata: il voucher è di nuovo disponibile.');
       await onUpdated();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Impossibile annullare la prenotazione.');
@@ -110,11 +109,9 @@ export function VouchersCard({
 
   return (
     <View style={[styles.card, dark && { backgroundColor: C.surfaceDark, borderColor: C.border }]}>
-      <Text style={[styles.title, dark && { color: C.text }]}>🎟️ I tuoi voucher (5,00 €)</Text>
+      <Text style={[styles.title, dark && { color: C.text }]}>I tuoi voucher</Text>
       <Text style={[styles.desc, dark && { color: C.textMuted }]}>
-        Quando un utente invitato da un account Ultra attiva il piano Pro, maturi un voucher
-        monouso da 5,00 € fissi: usalo sul tuo prossimo rinnovo Ultra oppure regalalo a un utente
-        Pro (fee di entrata o credito mese successivo).
+        Sei un utente Ultra? Invita un tuo amico e hai un voucher che puoi utilizzare o regalare
       </Text>
 
       {!!feedback && <Text style={styles.okText}>{feedback}</Text>}
@@ -160,7 +157,7 @@ export function VouchersCard({
                       onPress={() => void handleReserve(v, 'ULTRA_NEXT_MONTH_CREDIT')}
                       style={styles.primaryBtn}
                     >
-                      <Text style={styles.btnText}>Usa sul prossimo rinnovo (-5,00 €)</Text>
+                      <Text style={styles.btnText}>Usa sul prossimo rinnovo</Text>
                     </TouchableOpacity>
                   )}
                   {canGift && !showingGift && (
@@ -180,7 +177,7 @@ export function VouchersCard({
                   )}
                   {canProFee && (
                     <Text style={[styles.proHint, dark && { color: C.text }]}>
-                      ✓ Idoneo per Fee di entrata Pro (-5,00 €) al checkout
+                      ✓ Idoneo per Fee di entrata Pro al checkout
                     </Text>
                   )}
                   {canProNext && (
@@ -190,7 +187,7 @@ export function VouchersCard({
                       onPress={() => void handleReserve(v, 'PRO_NEXT_MONTH_CREDIT')}
                       style={styles.primaryBtn}
                     >
-                      <Text style={styles.btnText}>Credito mese successivo (-5,00 €)</Text>
+                      <Text style={styles.btnText}>Credito mese successivo</Text>
                     </TouchableOpacity>
                   )}
                   {canRelease && (

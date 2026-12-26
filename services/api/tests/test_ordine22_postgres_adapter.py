@@ -84,10 +84,9 @@ class _MockPsycopgCursor:
         return out
 
     def execute(self, sql: str, params=None):
-        stripped = sql.strip().upper()
-        if (
-            stripped.startswith("DO $$")
-            or ("ALTER TABLE" in stripped and ("ADD CONSTRAINT" in stripped or "DROP CONSTRAINT" in stripped or "ALTER COLUMN" in stripped))
+        up = sql.strip().upper()
+        if up.startswith(("DO $$", "REVOKE ", "DROP POLICY", "CREATE POLICY")) or (
+            "ALTER TABLE" in up and any(k in up for k in ("ADD CONSTRAINT", "DROP CONSTRAINT", "ALTER COLUMN", "ROW LEVEL SECURITY"))
         ):
             self.rowcount = 0
             return

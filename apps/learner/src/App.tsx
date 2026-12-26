@@ -28,6 +28,7 @@ import { recoverDraft as fetchDraft } from './api/generation';
 import { apiUrl } from './api/documents';
 import { getAuthToken } from './api/account';
 import { notifyAccountDataChanged } from './state/accountEvents';
+import { captureInviteParamsFromLocation } from './state/inviteParams';
 import { useStartupAuth } from './state/useStartupAuth';
 import { AuthConfigProvider } from './state/AuthConfigContext';
 import { AuthScreen } from './screens/AuthScreen';
@@ -77,6 +78,9 @@ export function Shell() {
     retry,
   } = useStartupAuth();
   const prevTokenRef = useRef<string | null>(token);
+  useEffect(() => {
+    void captureInviteParamsFromLocation();
+  }, []);
   // M7: al logout, cambio utente o perdita sessione azzera completamente stato e rimonta gli screen utente.
   useEffect(() => {
     if (prevTokenRef.current !== token) {

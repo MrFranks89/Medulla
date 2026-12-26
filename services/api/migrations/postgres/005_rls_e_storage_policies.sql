@@ -31,7 +31,11 @@ DECLARE
         'medulla_email_outbox',
         'medulla_generazione_lease',
         'medulla_audit_cambi_piano',
-        'medulla_draft_jobs'
+        'medulla_draft_jobs',
+        'medulla_inviti',
+        'medulla_ruoli_admin',
+        'medulla_audit_admin',
+        'medulla_eliminazioni_account_job'
     ];
 BEGIN
     FOREACH tbl IN ARRAY tabelle LOOP

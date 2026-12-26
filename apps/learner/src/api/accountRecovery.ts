@@ -39,8 +39,15 @@ function emitDiagnostic(event: RecoveryDiagnosticEvent): void {
 export function buildAuthRedirectUrl(baseUrl: string, path: string): string {
   const target = new URL(`${baseUrl}${path}`);
   if (typeof window !== 'undefined' && window.location) {
-    const redirectTo = `${window.location.origin}${window.location.pathname}`;
-    target.searchParams.set('redirect_to', redirectTo);
+    const redirectBase = `${window.location.origin}${window.location.pathname}`;
+    const current = new URLSearchParams(window.location.search || '');
+    const preserved = new URLSearchParams();
+    const ref = current.get('ref');
+    const invite = current.get('invite');
+    if (ref) preserved.set('ref', ref);
+    if (invite) preserved.set('invite', invite);
+    const qs = preserved.toString();
+    target.searchParams.set('redirect_to', qs ? `${redirectBase}?${qs}` : redirectBase);
   }
   return target.toString();
 }

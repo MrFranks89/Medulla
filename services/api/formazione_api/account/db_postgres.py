@@ -10,6 +10,8 @@ from .migrazioni_006 import TABLE_PK_MAP_006
 from .migrazioni_007 import TABLE_PK_MAP_007
 from .migrazioni_008 import TABLE_PK_MAP_008
 from .migrazioni_009 import TABLE_PK_MAP_009
+from .migrazioni_012 import TABLE_PK_MAP_012
+from .migrazioni_013 import TABLE_PK_MAP_013
 from .postgres_pool import (
     PostgresConfig,
     PostgresConnectionPool,
@@ -57,6 +59,8 @@ _TABLE_PK_MAP: dict[str, tuple[str, ...]] = {
     **TABLE_PK_MAP_007,
     **TABLE_PK_MAP_008,
     **TABLE_PK_MAP_009,
+    **TABLE_PK_MAP_012,
+    **TABLE_PK_MAP_013,
 }
 
 

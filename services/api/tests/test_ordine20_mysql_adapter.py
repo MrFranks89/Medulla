@@ -54,12 +54,29 @@ class _MockPyMySQLCursor:
         q = re.sub(r"\bENGINE\s*=\s*InnoDB[^;]*", "", q, flags=re.IGNORECASE)
         q = re.sub(r"\bAUTO_INCREMENT\b", "AUTOINCREMENT", q, flags=re.IGNORECASE)
         q = re.sub(r"\bINT\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b", "INTEGER PRIMARY KEY AUTOINCREMENT", q, flags=re.IGNORECASE)
+        q = re.sub(r"\bUNIQUE\s+KEY\s+\w+\s*\(([^)]+)\)", r"UNIQUE (\1)", q, flags=re.IGNORECASE)
         q = re.sub(r",\s*INDEX\s+\w+\s*\([^)]+\)", "", q, flags=re.IGNORECASE)
         return q
 
     def execute(self, sql: str, params=None):
         stripped = sql.strip().upper()
-        if stripped.startswith("ALTER TABLE") and "MODIFY COLUMN" in stripped:
+        if stripped.startswith("ALTER TABLE") and ("MODIFY COLUMN" in stripped or "DROP CHECK" in stripped):
+            self.rowcount = 0
+            return
+        if stripped.startswith("ALTER TABLE") and "ADD CONSTRAINT CHK_MEDULLA_EMAIL_OUTBOX_TIPO_DEST" in stripped:
+            # Simula l'aggiornamento CHECK su SQLite ricostruendo medulla_email_outbox con 'invitee'
+            ddl_row = self._conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='medulla_email_outbox'"
+            ).fetchone()
+            if ddl_row and "'invitee'" not in ddl_row[0]:
+                new_ddl = ddl_row[0].replace(
+                    "('admin', 'buyer', 'voucher_owner')",
+                    "('admin', 'buyer', 'voucher_owner', 'invitee')",
+                ).replace("medulla_email_outbox", "medulla_email_outbox__v12", 1)
+                self._conn.execute(new_ddl)
+                self._conn.execute("INSERT INTO medulla_email_outbox__v12 SELECT * FROM medulla_email_outbox")
+                self._conn.execute("DROP TABLE medulla_email_outbox")
+                self._conn.execute("ALTER TABLE medulla_email_outbox__v12 RENAME TO medulla_email_outbox")
             self.rowcount = 0
             return
         adapted = self._adapt_sql(sql)
@@ -269,11 +286,43 @@ def test_get_e_delete_account_me_funzionano_su_entrambi_i_backend(
         user_dir.mkdir(parents=True, exist_ok=True)
         (user_dir / "sample.draft.json").write_text('{"id":"sample"}', encoding="utf-8")
 
+        if backend == "mysql" and shared_sqlite is not None:
+            # Verifica comportamentale vincolo unico pending (invitante_user_id, pending_email_key)
+            shared_sqlite.execute(
+                "INSERT INTO medulla_inviti (invito_id, invitante_user_id, email_invitata_norm, "
+                "codice_referral, token_hash, canale, stato, email_stato, email_dedup_key, creato_il, scade_il) "
+                "VALUES ('inv-m1', ?, 'dup@example.com', 'REF-M1', 'tok-m1', 'email', 'pending', 'sent', "
+                "'invite:inv-m1', '2026-12-26 10:00:00', '2027-01-25 10:00:00')",
+                (UUID_O20,),
+            )
+            with pytest.raises(sqlite3.IntegrityError):
+                shared_sqlite.execute(
+                    "INSERT INTO medulla_inviti (invito_id, invitante_user_id, email_invitata_norm, "
+                    "codice_referral, token_hash, canale, stato, email_stato, email_dedup_key, creato_il, scade_il) "
+                    "VALUES ('inv-m2', ?, 'dup@example.com', 'REF-M1', 'tok-m2', 'email', 'pending', 'pending', "
+                    "'invite:inv-m2', '2026-12-26 10:01:00', '2027-01-25 10:01:00')",
+                    (UUID_O20,),
+                )
+            shared_sqlite.execute(
+                "INSERT INTO medulla_email_outbox (dedup_key, transaction_id, tipo_destinatario, "
+                "destinatario_email, oggetto, corpo_testo, stato, tentativi, max_tentativi, creato_il) "
+                "VALUES ('invite:inv-m1', 'inv-m1', 'invitee', 'dup@example.com', 'Invito', 'Corpo', "
+                "'sent', 1, 5, '2026-12-26 10:00:00')"
+            )
+
         # 2. DELETE /account/me rimuove dati DB, cartella su disco e logga richiesta auth (§4.6)
         with caplog.at_level(logging.WARNING):
             res_del = client.delete("/account/me", headers=headers)
         assert res_del.status_code == 204, res_del.text
         assert not user_dir.exists()
+        if backend == "mysql" and shared_sqlite is not None:
+            assert shared_sqlite.execute(
+                "SELECT COUNT(*) FROM medulla_inviti WHERE invitante_user_id = ? OR invitato_user_id = ?",
+                (UUID_O20, UUID_O20),
+            ).fetchone()[0] == 0
+            assert shared_sqlite.execute(
+                "SELECT COUNT(*) FROM medulla_email_outbox WHERE tipo_destinatario = 'invitee'"
+            ).fetchone()[0] == 0
         assert any(
             "Richiesta eliminazione credenziali auth per utente" in rec.getMessage()
             and UUID_O20 in rec.getMessage()

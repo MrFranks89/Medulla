@@ -67,6 +67,10 @@ def test_m2_sql_rls_copre_tutte_le_tabelle_medulla_e_storage_privato():
         "medulla_generazione_lease",
         "medulla_audit_cambi_piano",
         "medulla_draft_jobs",
+        "medulla_inviti",
+        "medulla_ruoli_admin",
+        "medulla_audit_admin",
+        "medulla_eliminazioni_account_job",
     ):
         assert tbl in up_sql
         assert tbl in rb_sql

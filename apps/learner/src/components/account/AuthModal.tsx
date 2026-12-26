@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Modal,
   StyleSheet,
@@ -20,6 +20,7 @@ import {
   ResetPasswordView,
 } from './AuthViews';
 import { signInWithEmail, signUpWithEmail, requestPasswordReset, getMe } from '../../api/account';
+import { clearPendingInviteParams, getPendingInviteParams } from '../../state/inviteParams';
 
 export function AuthModal({
   visible,
@@ -37,9 +38,23 @@ export function AuthModal({
   const [passwordConfirm, setPasswordConfirm] = useState('');
   const [nomeVisualizzato, setNomeVisualizzato] = useState('');
   const [referralCode, setReferralCode] = useState(initialReferralCode);
+  const [pendingInviteToken, setPendingInviteToken] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resetSuccess, setResetSuccess] = useState(false);
+
+  useEffect(() => {
+    if (!visible) return;
+    let active = true;
+    void getPendingInviteParams().then((params) => {
+      if (!active || !params) return;
+      if (params.referralCode && !referralCode.trim()) setReferralCode(params.referralCode);
+      if (params.inviteToken) setPendingInviteToken(params.inviteToken);
+    });
+    return () => {
+      active = false;
+    };
+  }, [visible]);
 
   const resetForm = () => {
     setError(null);
@@ -90,7 +105,9 @@ export function AuthModal({
       const res = await signUpWithEmail(email.trim(), password, {
         nome_visualizzato: nomeVisualizzato.trim() || undefined,
         referral_code: referralCode.trim() || undefined,
+        invite_token: pendingInviteToken || undefined,
       });
+      await clearPendingInviteParams();
       if (res.session) {
         const user = await getMe();
         onAuthSuccess(user);

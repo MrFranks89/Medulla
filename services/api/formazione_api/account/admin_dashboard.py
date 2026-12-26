@@ -7,10 +7,19 @@ from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, Field
 
+from .admin_user_delete import elimina_utente_admin
+from .admin_user_ops import (
+    AdminActionError,
+    aggiorna_ruolo_admin,
+    cambia_piano_admin,
+    mappa_ruoli_admin_attivi,
+    risolvi_info_admin,
+)
 from .auth import utente_corrente
-from .db import open_db, resolve_db_path
+from .db import DB_OPERATIONAL_ERRORS, open_db, resolve_db_path
 from .materiali import elenca_materiali_utente
 from .modelli import Utente
 from .policy import richiedi_admin
@@ -72,15 +81,18 @@ def _sintesi_utente(
     storage_counts: dict[str, dict[str, int]],
     duel_counts: dict[str, int],
     cutoff_iso: str,
+    ruoli_attivi: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     uid = str(row["user_id"])
     counts = storage_counts.get(uid, {})
     games = duel_counts.get(uid, 0) + int(counts.get("gamification_count", 0))
+    admin_info = risolvi_info_admin(uid, row.get("email"), ruoli_attivi)
     return {
         "user_id": uid,
         "email": row.get("email"),
         "nome_visualizzato": row.get("nome_visualizzato"),
         "piano": row.get("piano") or "base",
+        **admin_info,
         "registrato_il": row.get("creato_il"),
         "ultimo_accesso_il": row.get("ultimo_accesso_il"),
         "attivo_30_giorni": bool(row.get("ultimo_accesso_il") and str(row["ultimo_accesso_il"]) >= cutoff_iso),
@@ -108,8 +120,9 @@ def admin_dashboard(
     try:
         storage_counts = _conteggi_storage(conn)
         duel_counts = _conteggi_duelli(conn)
+        ruoli_attivi = mappa_ruoli_admin_attivi(conn)
         rows = _rows(conn, "SELECT * FROM utenti ORDER BY creato_il DESC")
-        tutti = [_sintesi_utente(r, storage_counts, duel_counts, cutoff_iso) for r in rows]
+        tutti = [_sintesi_utente(r, storage_counts, duel_counts, cutoff_iso, ruoli_attivi) for r in rows]
         query = (q or "").strip().lower()
         filtrati = [
             u for u in tutti
@@ -153,8 +166,9 @@ def admin_user_history(
             raise HTTPException(404, detail={"code": "USER_NOT_FOUND", "message": "Utente non trovato."})
         storage_counts = _conteggi_storage(conn)
         duel_counts = _conteggi_duelli(conn)
+        ruoli_attivi = mappa_ruoli_admin_attivi(conn)
         cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
-        summary = _sintesi_utente(dict(row), storage_counts, duel_counts, cutoff_iso)
+        summary = _sintesi_utente(dict(row), storage_counts, duel_counts, cutoff_iso, ruoli_attivi)
         all_users = {
             str(r["user_id"]): r
             for r in _rows(conn, "SELECT user_id, email, nome_visualizzato FROM utenti")
@@ -203,6 +217,14 @@ def admin_user_history(
         )
         registrations = [{"tipo": "registrazione", "data": row["creato_il"]}]
         registrations.extend({"tipo": "accesso", **r} for r in accesses)
+        try:
+            admin_audit = _rows(
+                conn,
+                "SELECT * FROM audit_admin WHERE target_user_id = ? ORDER BY creato_il DESC, id DESC LIMIT 100",
+                (user_id,),
+            )
+        except DB_OPERATIONAL_ERRORS:
+            admin_audit = []
     finally:
         conn.close()
 
@@ -229,6 +251,7 @@ def admin_user_history(
         "user": summary,
         "registrations": registrations,
         "plan_history": plan_history,
+        "admin_audit": admin_audit,
         "transactions": transactions,
         "invites_sent": invites_sent,
         "invites_received": invites_received,
@@ -236,6 +259,81 @@ def admin_user_history(
         "gamification": gamification,
         "documents": documents,
     }
+
+
+class AdminPlanChangeRequest(BaseModel):
+    piano: str = Field(min_length=3, max_length=16)
+
+
+class AdminRoleUpdateRequest(BaseModel):
+    is_admin: bool
+
+
+class AdminDeleteUserRequest(BaseModel):
+    confirm_email: str = Field(min_length=3, max_length=254)
+
+
+@router.patch("/users/{user_id}/plan")
+def patch_admin_user_plan(
+    user_id: str,
+    body: AdminPlanChangeRequest,
+    request: Request,
+    utente: Utente = Depends(utente_corrente),
+) -> dict[str, Any]:
+    """Cambio piano manuale controllato (upgrade/downgrade) con audit transazionale."""
+    richiedi_admin(utente)
+    try:
+        return cambia_piano_admin(
+            _base_root(request),
+            target_user_id=user_id,
+            nuovo_piano=body.piano,
+            attore=utente,
+        )
+    except AdminActionError as exc:
+        raise HTTPException(exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc
+
+
+@router.patch("/users/{user_id}/admin-role")
+def patch_admin_user_role(
+    user_id: str,
+    body: AdminRoleUpdateRequest,
+    request: Request,
+    utente: Utente = Depends(utente_corrente),
+) -> dict[str, Any]:
+    """Promozione o revoca ruolo amministratore con protezioni anti-lockout."""
+    richiedi_admin(utente)
+    try:
+        return aggiorna_ruolo_admin(
+            _base_root(request),
+            target_user_id=user_id,
+            grant=body.is_admin,
+            attore=utente,
+        )
+    except AdminActionError as exc:
+        raise HTTPException(exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc
+
+
+@router.delete("/users/{user_id}")
+def delete_admin_user(
+    user_id: str,
+    request: Request,
+    body: AdminDeleteUserRequest = Body(...),
+    utente: Utente = Depends(utente_corrente),
+) -> dict[str, Any]:
+    """Eliminazione completa e riprendibile dell'account (Supabase Auth + Storage + DB + Audit)."""
+    richiedi_admin(utente)
+    auth_client = getattr(request.app.state, "supabase_auth_admin", None)
+    try:
+        return elimina_utente_admin(
+            _base_root(request),
+            target_user_id=user_id,
+            confirm_email=body.confirm_email,
+            attore=utente,
+            store=request.app.state.store,
+            auth_admin_client=auth_client,
+        )
+    except AdminActionError as exc:
+        raise HTTPException(exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc
 
 
 @router.get("/users/{user_id}/documents/{document_id}/source")

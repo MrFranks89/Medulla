@@ -2,10 +2,16 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
 
 from .auth import utente_corrente
 from .config import get_referral_salt, is_auth_required, is_trust_proxy
 from .db import db_transaction, open_db, resolve_db_path
+from .inviti_repo import (
+    InviteError,
+    crea_e_invia_invito_email,
+    prepara_invito_whatsapp,
+)
 from .modelli import ReferralStato, RiscattoRichiesta, RiscattoRisposta, Utente
 from .referral_regole import hash_dispositivo_o_ip, normalizza_codice_referral
 from .referral_repo import (
@@ -121,3 +127,55 @@ def riscatta_codice_referral(
         ) from exc
     finally:
         conn.close()
+
+
+class PrepareInviteRequest(BaseModel):
+    canale: str = Field(default="whatsapp", max_length=32)
+
+
+class SendEmailInviteRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+
+
+@router.post("/invites/prepare")
+def post_prepare_whatsapp_invite(
+    richiesta: PrepareInviteRequest,
+    request: Request,
+    utente: Utente = Depends(utente_corrente),
+) -> dict[str, object]:
+    """Prepara link personale e messaggio WhatsApp usando esclusivamente l'URL Medulla server-side."""
+    _richiedi_auth_feature(utente)
+    store = getattr(request.app.state, "store", None)
+    base_dir = store.base_root if store else None
+    return prepara_invito_whatsapp(
+        base_dir,
+        invitante_user_id=utente.user_id,
+        nome_visualizzato=utente.nome_visualizzato,
+    )
+
+
+@router.post("/invites/email")
+def post_send_email_invite(
+    richiesta: SendEmailInviteRequest,
+    request: Request,
+    utente: Utente = Depends(utente_corrente),
+) -> dict[str, object]:
+    """Crea un record invito pendente e invia l'email usando esclusivamente l'URL Medulla server-side."""
+    _richiedi_auth_feature(utente)
+    store = getattr(request.app.state, "store", None)
+    base_dir = store.base_root if store else None
+    email_provider = getattr(request.app.state, "email_provider", None)
+    try:
+        return crea_e_invia_invito_email(
+            base_dir,
+            invitante_user_id=utente.user_id,
+            invitante_email=utente.email,
+            nome_visualizzato=utente.nome_visualizzato,
+            email_destinatario=richiesta.email,
+            email_provider=email_provider,
+        )
+    except InviteError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"code": exc.code, "message": str(exc)},
+        ) from exc

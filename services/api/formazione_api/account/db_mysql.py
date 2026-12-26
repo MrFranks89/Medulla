@@ -12,6 +12,8 @@ from .migrazioni_008 import MYSQL_MIGRAZIONE_008, TABLE_MAP_008
 from .migrazioni_009 import MYSQL_MIGRAZIONE_009, TABLE_MAP_009
 from .migrazioni_010 import MYSQL_MIGRAZIONE_010
 from .migrazioni_011 import MYSQL_MIGRAZIONE_011
+from .migrazioni_012 import MYSQL_MIGRAZIONE_012, TABLE_MAP_012
+from .migrazioni_013 import MYSQL_MIGRAZIONE_013, TABLE_MAP_013
 from .mysql_pool import (
     MySQLConfig,
     MySQLConnectionPool,
@@ -39,6 +41,8 @@ TABLE_MAP: dict[str, str] = {
     **TABLE_MAP_007,
     **TABLE_MAP_008,
     **TABLE_MAP_009,
+    **TABLE_MAP_012,
+    **TABLE_MAP_013,
 }
 
 _TABLE_PATTERN = re.compile(
@@ -184,6 +188,8 @@ MYSQL_MIGRAZIONI: list[tuple[int, str, list[str]]] = [
     (9, "009_outbox_lease_e_draft_jobs", MYSQL_MIGRAZIONE_009),
     (10, "010_allineamento_constraint_voucher_email", MYSQL_MIGRAZIONE_010),
     (11, "011_source_referral_id_varchar_160", MYSQL_MIGRAZIONE_011),
+    (12, "012_inviti_referral_e_outbox_invitee", MYSQL_MIGRAZIONE_012),
+    (13, "013_ruoli_admin_audit_e_eliminazioni", MYSQL_MIGRAZIONE_013),
 ]
 
 
@@ -344,14 +350,10 @@ class MySQLConnectionAdapter:
             self._conn.close()
 
 
-def open_mysql_db(
-    config: MySQLConfig | None = None,
-    connector: Callable[[MySQLConfig], Any] | None = None,
-) -> MySQLConnectionAdapter:
+def open_mysql_db(config: MySQLConfig | None = None, connector: Callable[[MySQLConfig], Any] | None = None) -> MySQLConnectionAdapter:
     """Acquisisce una connessione MySQL dal pool (utf8mb4, DictCursor)."""
     pool = get_mysql_pool(config, connector=connector)
-    raw = pool.acquire()
-    return MySQLConnectionAdapter(raw, pool=pool)
+    return MySQLConnectionAdapter(pool.acquire(), pool=pool)
 
 
 def applica_migrazioni_mysql(conn: MySQLConnectionAdapter) -> None:

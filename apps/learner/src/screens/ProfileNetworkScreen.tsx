@@ -6,7 +6,13 @@ import { deleteAccount, getAuthToken, getMe, patchMe, signOut } from '../api/acc
 import { getReferralMe } from '../api/referral';
 import { getDuels } from '../api/duels';
 import { getMyVouchers, type VoucherItem } from '../api/vouchers';
-import { AdBannerPlaceholder, ProfileCard, AuthModal, VouchersCard } from '../components/account';
+import {
+  AccountDeletionSection,
+  AdBannerPlaceholder,
+  AuthModal,
+  ProfileCard,
+  VouchersCard,
+} from '../components/account';
 import { subscribeAccountDataChanged } from '../state/accountEvents';
 import { ReferralCard, RedeemCodeModal } from '../components/referral';
 import {
@@ -212,6 +218,7 @@ export function ProfileNetworkScreen({
               <ProfileCard
                 utente={utente}
                 loading={loading}
+                hideAccountDeletion
                 onOpenAuth={() => setShowAuth(true)}
                 onUpdateName={async (nuovoNome) => {
                   await patchMe({ nome_visualizzato: nuovoNome });
@@ -219,10 +226,6 @@ export function ProfileNetworkScreen({
                 }}
                 onLogout={async () => {
                   await signOut();
-                  await ricaricaDati();
-                }}
-                onDeleteAccount={async () => {
-                  await deleteAccount();
                   await ricaricaDati();
                 }}
               />
@@ -233,6 +236,17 @@ export function ProfileNetworkScreen({
                 <AdBannerPlaceholder
                   piano={utente?.piano_effettivo}
                   isAdmin={utente?.is_admin === true}
+                />
+              )}
+              {isAuthenticatedUser && authRequired && utente && (
+                <AccountDeletionSection
+                  utente={utente}
+                  dark={dark}
+                  C={C}
+                  onDeleteAccount={async () => {
+                    await deleteAccount();
+                    await ricaricaDati();
+                  }}
                 />
               )}
             </>
@@ -252,6 +266,7 @@ export function ProfileNetworkScreen({
                 ultime_registrazioni: [],
               }
             }
+            inviterName={utente?.nome_visualizzato}
             onOpenRedeemModal={() => setShowRedeem(true)}
           />
         )}

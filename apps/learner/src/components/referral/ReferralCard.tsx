@@ -4,18 +4,18 @@ import {
   Text,
   TouchableOpacity,
   View,
-  Share,
   Platform,
 } from 'react-native';
 import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
 import { type ReferralCardProps } from './types';
 import { REFERRAL_MICROCOPY } from './microcopy';
-import { buildReferralShareUrl } from '../../api/referral';
+import { InviteChannelModal } from './InviteChannelModal';
 import { RedeemCodeModal } from './RedeemCodeModal';
 import { ReferralHistoryList } from './ReferralHistoryList';
 
 export function ReferralCard({
   stato,
+  inviterName,
   loading = false,
   onRefresh,
   onOpenRedeemModal,
@@ -25,9 +25,9 @@ export function ReferralCard({
 
   const [copied, setCopied] = useState(false);
   const [internalRedeemOpen, setInternalRedeemOpen] = useState(false);
+  const [inviteModalOpen, setInviteModalOpen] = useState(false);
 
   const codice = stato?.codice || 'REF-CARICAMENTO';
-  const shareUrl = buildReferralShareUrl(codice);
 
   const handleCopyCode = async () => {
     try {
@@ -42,25 +42,8 @@ export function ReferralCard({
     }
   };
 
-  const handleShare = async () => {
-    const message = REFERRAL_MICROCOPY['referral.shareMessage'](codice, shareUrl);
-    try {
-      if (Platform.OS === 'web') {
-        if (typeof navigator !== 'undefined' && navigator.clipboard) {
-          await navigator.clipboard.writeText(shareUrl);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 2500);
-        }
-      } else {
-        await Share.share({
-          message,
-          url: shareUrl,
-          title: 'Invito a Civis Formazione',
-        });
-      }
-    } catch {
-      // Ignore dismiss
-    }
+  const handleShare = () => {
+    setInviteModalOpen(true);
   };
 
   const openRedeem = onOpenRedeemModal || (() => setInternalRedeemOpen(true));
@@ -162,6 +145,14 @@ export function ReferralCard({
           {REFERRAL_MICROCOPY['referral.ctaRedeem']}
         </Text>
       </TouchableOpacity>
+
+      {/* MODALE SCELTA CANALE INVITO (WHATSAPP / EMAIL) */}
+      <InviteChannelModal
+        visible={inviteModalOpen}
+        codice={codice}
+        inviterName={inviterName}
+        onClose={() => setInviteModalOpen(false)}
+      />
 
       {/* MODALE INTERNO RISCATTO (SE NON FORNITO ESTERNAMENTE) */}
       {!onOpenRedeemModal && (

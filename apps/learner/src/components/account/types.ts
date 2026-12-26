@@ -24,6 +24,7 @@ export interface ProfileCardProps {
   onNavigateToReferral?: () => void;
   onNavigateToDuels?: () => void;
   onDeleteAccount?: () => Promise<void>;
+  hideAccountDeletion?: boolean;
   loading?: boolean;
 }
 

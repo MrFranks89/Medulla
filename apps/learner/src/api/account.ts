@@ -277,7 +277,7 @@ export interface AuthSessionResponse {
 export async function signUpWithEmail(
   email: string,
   password: string,
-  options?: { nome_visualizzato?: string; referral_code?: string },
+  options?: { nome_visualizzato?: string; referral_code?: string; invite_token?: string },
 ): Promise<{
   user: any;
   session: AuthSessionResponse | null;
@@ -299,6 +299,7 @@ export async function signUpWithEmail(
       data: {
         nome_visualizzato: options?.nome_visualizzato || undefined,
         referral_code: options?.referral_code || undefined,
+        invite_token: options?.invite_token || undefined,
       },
     }),
   });

@@ -6,7 +6,8 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .db import db_transaction, is_db_connection, open_db
+from typing import Any
+from .db import DB_OPERATIONAL_ERRORS, db_transaction, is_db_connection, open_db
 from .modelli import Utente
 
 
@@ -35,8 +36,20 @@ def _parse_utc_datetime(val: str | datetime) -> datetime:
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
 
 
-def _riga_a_utente(r: sqlite3.Row) -> Utente:
-    """Converte una riga DB (SQLite o MySQL) nel modello Pydantic Utente."""
+def _ha_ruolo_admin_attivo(conn: Any, user_id: str) -> bool:
+    """Verifica live dal DB se l'utente ha un ruolo amministratore attivo concesso da console."""
+    try:
+        r = conn.execute(
+            "SELECT 1 FROM ruoli_admin WHERE user_id = ? AND attivo = 1",
+            (user_id,),
+        ).fetchone()
+        return r is not None
+    except DB_OPERATIONAL_ERRORS:
+        return False
+
+
+def _riga_a_utente(r: sqlite3.Row, *, is_admin_ruolo: bool = False) -> Utente:
+    """Converte una riga DB (SQLite, MySQL o PostgreSQL) nel modello Pydantic Utente."""
     return Utente(
         user_id=r["user_id"],
         email=r["email"],
@@ -45,6 +58,7 @@ def _riga_a_utente(r: sqlite3.Row) -> Utente:
         limite_corsi=r["limite_corsi"],
         corsi_extra_referral=r["corsi_extra_referral"],
         codice_referral=r["codice_referral"],
+        is_admin_ruolo=is_admin_ruolo,
         creato_il=_parse_utc_datetime(r["creato_il"]),
         aggiornato_il=_parse_utc_datetime(r["aggiornato_il"]),
         ultimo_accesso_il=_parse_utc_datetime(r["ultimo_accesso_il"]),
@@ -56,6 +70,7 @@ def get_or_create_utente(
     user_id: str,
     email: str | None,
     referral_code: str | None = None,
+    invite_token: str | None = None,
 ) -> Utente:
     """Provisioning lazy idempotente dell'utente in transazione BEGIN IMMEDIATE."""
     close_on_exit = False
@@ -99,7 +114,7 @@ def get_or_create_utente(
                     )
                     riga = conn.execute("SELECT * FROM utenti WHERE user_id = ?", (user_id,)).fetchone()
 
-                return _riga_a_utente(riga)
+                return _riga_a_utente(riga, is_admin_ruolo=_ha_ruolo_admin_attivo(conn, user_id))
 
             # Nuovo utente
             conn.execute(
@@ -122,16 +137,23 @@ def get_or_create_utente(
                     (email_hash, user_id, adesso),
                 )
 
-            # Se è presente referral_code, verrà elaborato via hook/modulo referral (B4)
-            if referral_code:
-                try:
+            # Aggancio automatico invito pendente (Parte C7) con fallback coerente su referral_code
+            try:
+                from .inviti_repo import aggancia_invito_al_signup
+                aggancia_invito_al_signup(
+                    conn,
+                    user_id=user_id,
+                    email=email,
+                    referral_code=referral_code,
+                    invite_token=invite_token,
+                )
+            except ImportError:
+                if referral_code:
                     from .referral_repo import applica_referral_automatico
                     applica_referral_automatico(conn, user_id, referral_code)
-                except ImportError:
-                    pass
 
             riga = conn.execute("SELECT * FROM utenti WHERE user_id = ?", (user_id,)).fetchone()
-            return _riga_a_utente(riga)
+            return _riga_a_utente(riga, is_admin_ruolo=_ha_ruolo_admin_attivo(conn, user_id))
     finally:
         if close_on_exit:
             conn.close()
@@ -160,7 +182,7 @@ def aggiorna_nome_visualizzato(
             riga = conn.execute("SELECT * FROM utenti WHERE user_id = ?", (user_id,)).fetchone()
             if not riga:
                 raise KeyError(f"Utente {user_id} non trovato.")
-            return _riga_a_utente(riga)
+            return _riga_a_utente(riga, is_admin_ruolo=_ha_ruolo_admin_attivo(conn, user_id))
     finally:
         if close_on_exit:
             conn.close()
@@ -180,7 +202,7 @@ def ottieni_utente(
 
     try:
         riga = conn.execute("SELECT * FROM utenti WHERE user_id = ?", (user_id,)).fetchone()
-        return _riga_a_utente(riga) if riga else None
+        return _riga_a_utente(riga, is_admin_ruolo=_ha_ruolo_admin_attivo(conn, user_id)) if riga else None
     finally:
         if close_on_exit:
             conn.close()
@@ -223,7 +245,16 @@ def is_utente_eliminato(
 
     try:
         r = conn.execute("SELECT 1 FROM utenti_eliminati WHERE user_id = ?", (user_id,)).fetchone()
-        return r is not None
+        if r is not None:
+            return True
+        try:
+            job = conn.execute(
+                "SELECT 1 FROM eliminazioni_account_job WHERE user_id = ? AND stato IN ('in_progress', 'completed')",
+                (user_id,),
+            ).fetchone()
+            return job is not None
+        except DB_OPERATIONAL_ERRORS:
+            return False
     finally:
         if close_on_exit:
             conn.close()
@@ -260,6 +291,34 @@ def elimina_utente_completo(
                 (user_id, user_id),
             )
             conn.execute("DELETE FROM rigenerazioni_corsi WHERE user_id = ?", (user_id,))
+            try:
+                inviti_rows = conn.execute(
+                    "SELECT invito_id, email_dedup_key FROM inviti WHERE invitante_user_id = ? OR invitato_user_id = ?",
+                    (user_id, user_id),
+                ).fetchall()
+                for row in inviti_rows:
+                    inv_id = row["invito_id"]
+                    dedup_key = row["email_dedup_key"]
+                    if dedup_key:
+                        conn.execute(
+                            "DELETE FROM email_outbox WHERE tipo_destinatario = 'invitee' AND (transaction_id = ? OR dedup_key = ?)",
+                            (inv_id, dedup_key),
+                        )
+                    else:
+                        conn.execute(
+                            "DELETE FROM email_outbox WHERE tipo_destinatario = 'invitee' AND transaction_id = ?",
+                            (inv_id,),
+                        )
+                conn.execute(
+                    "DELETE FROM inviti WHERE invitante_user_id = ? OR invitato_user_id = ?",
+                    (user_id, user_id),
+                )
+            except DB_OPERATIONAL_ERRORS:
+                pass
+            try:
+                conn.execute("DELETE FROM ruoli_admin WHERE user_id = ?", (user_id,))
+            except DB_OPERATIONAL_ERRORS:
+                pass
 
             adesso = datetime.now(timezone.utc).isoformat()
             conn.execute(

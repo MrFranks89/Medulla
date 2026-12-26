@@ -16,6 +16,7 @@ class Utente(BaseModel):
     limite_corsi: int | None = Field(default=None, ge=0)
     corsi_extra_referral: int = Field(default=0, ge=0)
     codice_referral: str | None = None
+    is_admin_ruolo: bool = False
     creato_il: datetime
     aggiornato_il: datetime
     ultimo_accesso_il: datetime

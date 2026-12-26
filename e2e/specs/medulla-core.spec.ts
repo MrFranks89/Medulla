@@ -129,10 +129,11 @@ async function mockApi(
     if (pathname === '/referral/me') {
       await fulfillJson(route, {
         codice: 'REF-E2E01',
-        inviti_riusciti: 1,
-        corsi_extra_totali: 0,
-        puo_riscattare: false,
-        gia_invitato: false,
+        registrazioni_accreditate: 1,
+        registrazioni_non_accreditate: 0,
+        corsi_extra_guadagnati: 1,
+        tetto_corsi_extra: 5,
+        ultime_registrazioni: [],
       });
       return;
     }
@@ -255,17 +256,22 @@ test.describe('Medulla E2E essenziali (Desktop & Mobile)', () => {
     expect(hasHorizontalOverflow).toBe(false);
   });
 
-  test('area Profilo & Rete Ultra mostra voucher 5,00 EUR fissi e zero riferimenti al 50%', async ({ page }) => {
+  test('area Profilo & Rete Ultra mostra I tuoi voucher sopra Elimina account e senza 5,00 € o 50%', async ({ page }) => {
     await mockApi(page, { isAdmin: false, piano: 'ultra', userLabel: 'UltraTester' });
     await page.goto('/');
 
     await page.getByRole('button', { name: /Profilo & Rete/i }).click();
+    await expect(page.getByText('I tuoi voucher')).toBeVisible();
+    await expect(
+      page.getByText('Sei un utente Ultra? Invita un tuo amico e hai un voucher che puoi utilizzare o regalare'),
+    ).toBeVisible();
     await expect(page.getByText('MED-E2E1-E2E2-E2E3')).toBeVisible();
-    await expect(page.getByText(/5,00\s*€/).first()).toBeVisible();
 
     const text = await page.locator('body').innerText();
     expect(text).not.toContain('50%');
+    expect(text).not.toContain('5,00 €');
     expect(text).not.toMatch(/\b(groq|usd)\b/i);
+    expect(text.indexOf('I tuoi voucher')).toBeLessThan(text.indexOf('Elimina account'));
 
     const hasHorizontalOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2,
@@ -280,5 +286,101 @@ test.describe('Medulla E2E essenziali (Desktop & Mobile)', () => {
     await expect(page.getByText('Dal documento alla conoscenza')).toBeVisible();
     const bodyText = await page.locator('body').innerText();
     expect(bodyText).not.toMatch(/\b(groq|anthropic|openai|usd|tokens?|50%)\b/i);
+  });
+
+  test('invito WhatsApp web: popup sincrono consentito, bloccato ed errore backend', async ({ page }) => {
+    await mockApi(page, { isAdmin: false, piano: 'ultra', userLabel: 'Marco' });
+    let prepareMode: 'ok' | 'error' = 'ok';
+    const expectedLink =
+      'https://www.francas.it/provasito/formazione/medulla/app/?ref=REF-E2E01&invite=tokE2E999';
+    const expectedMsg = `Marco ti invita a iscriverti a Medulla. Ecco un voucher da 5 euro per te\n\n${expectedLink}`;
+
+    await page.route('**/referral/invites/prepare', async (route) => {
+      if (prepareMode === 'error') {
+        await route.fulfill({
+          status: 500,
+          contentType: 'application/json',
+          body: JSON.stringify({ detail: { message: 'Errore temporaneo backend invito' } }),
+        });
+        return;
+      }
+      await fulfillJson(route, {
+        invito_id: 'inv-e2e-1',
+        codice: 'REF-E2E01',
+        invite_token: 'tokE2E999',
+        link: expectedLink,
+        messaggio: expectedMsg,
+        canale: 'whatsapp',
+        stato: 'prepared',
+      });
+    });
+
+    await page.addInitScript(() => {
+      (window as any).__waPopupMode = 'allow';
+      (window as any).__waEvents = [];
+      (window as any).open = (url?: string) => {
+        const mode = (window as any).__waPopupMode;
+        if (mode === 'block') {
+          (window as any).__waEvents.push({ type: 'blocked', url });
+          return null;
+        }
+        const stub = {
+          closed: false,
+          opener: window,
+          navigatedTo: null as string | null,
+          location: {
+            replace(nextUrl: string) {
+              stub.navigatedTo = nextUrl;
+              (window as any).__waEvents.push({ type: 'navigated', url: nextUrl });
+            },
+          },
+          close() {
+            stub.closed = true;
+            (window as any).__waEvents.push({ type: 'closed' });
+          },
+        };
+        (window as any).__waEvents.push({ type: 'opened', url });
+        (window as any).__lastPopup = stub;
+        return stub;
+      };
+    });
+
+    await page.goto('/');
+    await page.getByRole('button', { name: /Profilo & Rete/i }).click();
+    await page.getByRole('tab', { name: /Scheda Invita Amici/i }).click();
+    await page.getByRole('button', { name: /Condividi link invito/i }).click();
+    await expect(page.getByText('Scegli come inviare l’invito')).toBeVisible();
+
+    // 1. Popup consentito: apertura sincrona + navigazione wa.me + stato "Si apre WhatsApp" (mai "inviato")
+    await page.getByRole('button', { name: /Invia invito con WhatsApp/i }).click();
+    await expect(page.getByText('Si apre WhatsApp: scegli il contatto e conferma l’invio')).toBeVisible();
+    const eventsOk = await page.evaluate(() => (window as any).__waEvents);
+    expect(eventsOk[0].type).toBe('opened');
+    expect(eventsOk[0].url).toBe('about:blank');
+    expect(eventsOk[1].type).toBe('navigated');
+    expect(decodeURIComponent(eventsOk[1].url.split('text=')[1])).toBe(expectedMsg);
+
+    // 2. Popup bloccato: mostra avviso e pulsante sincrono "Apri WhatsApp"
+    await page.evaluate(() => {
+      (window as any).__waPopupMode = 'block';
+      (window as any).__waEvents = [];
+    });
+    await page.getByRole('button', { name: /Invia invito con WhatsApp/i }).click();
+    await expect(page.getByRole('button', { name: 'Apri WhatsApp' })).toBeVisible();
+
+    // 3. Errore backend: chiude la finestra pre-aperta e mostra errore (mai "inviato")
+    prepareMode = 'error';
+    await page.evaluate(() => {
+      (window as any).__waPopupMode = 'allow';
+      (window as any).__waEvents = [];
+    });
+    await page.getByRole('button', { name: /Invia invito con WhatsApp/i }).click();
+    await expect(page.getByText(/Errore temporaneo backend invito/i)).toBeVisible();
+    const closedState = await page.evaluate(() => ({
+      closed: (window as any).__lastPopup?.closed,
+      events: (window as any).__waEvents,
+    }));
+    expect(closedState.closed).toBe(true);
+    expect(closedState.events.some((e: any) => e.type === 'closed')).toBe(true);
   });
 });

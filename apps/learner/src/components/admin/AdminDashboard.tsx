@@ -19,6 +19,7 @@ import {
   type AdminUserHistory,
   type AdminUserSummary,
 } from '../../api/admin';
+import { AdminUserManagementSection } from './AdminUserManagementSection';
 
 function dataLeggibile(value: unknown): string {
   if (!value) return '—';
@@ -38,6 +39,7 @@ export function AdminDashboard() {
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
   const carica = useCallback(async (ricerca = '') => {
     setLoading(true);
@@ -98,6 +100,7 @@ export function AdminDashboard() {
         {history && <Button label="Torna all'elenco" secondary onPress={() => setHistory(null)} />}
       </View>
       {!!error && <Text style={styles.error}>{error}</Text>}
+      {!!notice && <Text style={styles.notice}>{notice}</Text>}
       {loading && <ActivityIndicator color={C.indigo} />}
 
       {!history && stats && (
@@ -136,7 +139,11 @@ export function AdminDashboard() {
                 <Text style={[styles.note, { color: C.textMuted }]}>Registrato: {dataLeggibile(user.registrato_il)}</Text>
               </View>
               <View style={styles.userNumbers}>
-                <Text style={{ color: C.text }}>{user.piano.toUpperCase()} {user.attivo_30_giorni ? '· attivo' : ''}</Text>
+                <Text style={{ color: C.text }}>
+                  {user.piano.toUpperCase()}
+                  {user.is_admin ? ` · Amministratore (${user.admin_source || 'console'})` : ''}
+                  {user.attivo_30_giorni ? ' · attivo' : ''}
+                </Text>
                 <Text style={[styles.note, { color: C.textMuted }]}>{user.documents_count} documenti · {user.courses_count} corsi · {user.gaming_count} gaming</Text>
               </View>
             </Pressable>
@@ -147,8 +154,43 @@ export function AdminDashboard() {
       {history && (
         <ScrollView style={styles.history} nestedScrollEnabled>
           <Text style={[styles.sectionTitle, { color: C.text }]}>Storiografico di {history.user.email || history.user.user_id}</Text>
-          <Text style={[styles.note, { color: C.textMuted }]}>Piano attivo: {history.user.piano} · Ultimo accesso: {dataLeggibile(history.user.ultimo_accesso_il)}</Text>
+          <Text style={[styles.note, { color: C.textMuted }]}>
+            Piano attivo: {history.user.piano}
+            {history.user.is_admin ? ` · Amministratore (${history.user.admin_source || 'console'})` : ''}
+            {' · '}Ultimo accesso: {dataLeggibile(history.user.ultimo_accesso_il)}
+          </Text>
           <Text style={[styles.note, { color: C.textMuted }]}>Documenti {history.user.documents_count} · Corsi {history.user.courses_count} · Gaming {history.user.gaming_count}</Text>
+
+          <AdminUserManagementSection
+            user={history.user}
+            onUserUpdated={async () => {
+              const [updatedHistory, updatedDash] = await Promise.all([
+                getAdminUserHistory(history.user.user_id),
+                getAdminDashboard(query),
+              ]);
+              setHistory(updatedHistory);
+              setDashboard(updatedDash);
+            }}
+            onUserDeleted={async (label) => {
+              setHistory(null);
+              setNotice(`Utente ${label} eliminato definitivamente.`);
+              await carica(query);
+            }}
+          />
+
+          {!!history.admin_audit?.length && (
+            <Section title={`Audit amministrativo (${history.admin_audit.length})`}>
+              {history.admin_audit.map((item, index) => (
+                <Text key={`aa${index}`} style={{ color: C.text }}>
+                  {dataLeggibile(item.creato_il)} · {valore(item, 'azione')}
+                  {item.piano_precedente || item.piano_nuovo
+                    ? ` · ${valore(item, 'piano_precedente')} → ${valore(item, 'piano_nuovo')}`
+                    : ''}
+                  {' · '}operatore: {valore(item, 'attore_email')} · {valore(item, 'motivo')}
+                </Text>
+              ))}
+            </Section>
+          )}
 
           <Section title={`Registrazioni e accessi (${history.registrations.length})`}>
             {history.registrations.map((item, index) => <Text key={index} style={{ color: C.text }}>{valore(item, 'tipo')} · {dataLeggibile(item.data || item.visto_il)}</Text>)}
@@ -206,6 +248,7 @@ const styles = StyleSheet.create({
   note: { fontSize: 12, lineHeight: 18 },
   sectionTitle: { fontSize: 17, fontWeight: '800', marginTop: 4 },
   error: { color: '#b91c1c', fontWeight: '600' },
+  notice: { color: '#047857', fontWeight: '700' },
   history: { maxHeight: 900 },
   section: { gap: 7, paddingVertical: 12 },
   sectionHeading: { fontSize: 15, fontWeight: '800', color: '#174a70', marginBottom: 3 },

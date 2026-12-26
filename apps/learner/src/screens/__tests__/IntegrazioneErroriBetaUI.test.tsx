@@ -143,7 +143,7 @@ describe('Integrazione Errori Beta UI (2026-12-24)', () => {
     expect(testoLavoroLungo({ available: true, allowed: true, isLongJob: false })).toBeNull();
   });
 
-  test('VouchersCard v2 mostra 5,00 EUR, opzioni Ultra/Pro e nessun riferimento al 50%', () => {
+  test('VouchersCard mostra titolo e descrizione B2 senza 5,00 € e con opzioni Ultra/Pro', () => {
     let r!: ReactTestRenderer.ReactTestRenderer;
     act(() => {
       r = ReactTestRenderer.create(
@@ -182,7 +182,7 @@ describe('Integrazione Errori Beta UI (2026-12-24)', () => {
               sconto_percentuale: 0,
               stato: 'trasferito',
               scade_il: null,
-              creato_il: '2026-12-24T10:00:00Z',
+              creato_il: '2026-12-24T10:05:00Z',
               trasferito_il: '2026-12-24T10:05:00Z',
               riscattato_il: null,
               revocato_il: null,
@@ -194,11 +194,15 @@ describe('Integrazione Errori Beta UI (2026-12-24)', () => {
       );
     });
     const text = readText(r);
-    expect(text).toContain('5,00 €');
-    expect(text).toContain('Usa sul prossimo rinnovo (-5,00 €)');
+    expect(text).toContain('I tuoi voucher');
+    expect(text).toContain(
+      'Sei un utente Ultra? Invita un tuo amico e hai un voucher che puoi utilizzare o regalare',
+    );
+    expect(text).not.toContain('5,00 €');
+    expect(text).toContain('Usa sul prossimo rinnovo');
     expect(text).toContain('Regala a un utente Pro');
-    expect(text).toContain('Fee di entrata Pro (-5,00 €)');
-    expect(text).toContain('Credito mese successivo (-5,00 €)');
+    expect(text).toContain('Idoneo per Fee di entrata Pro al checkout');
+    expect(text).toContain('Credito mese successivo');
     expect(text).not.toContain('50%');
   });
 });

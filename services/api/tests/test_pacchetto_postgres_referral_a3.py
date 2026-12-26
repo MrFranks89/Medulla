@@ -33,8 +33,16 @@ class FakeRawPostgresCursor:
         assert " is %s" not in sql.lower(), f"SQL non compatibile PostgreSQL (IS %s): {sql}"
         stripped = sql.strip().upper()
         if (
-            stripped.startswith("DO $$")
-            or ("ALTER TABLE" in stripped and ("ADD CONSTRAINT" in stripped or "DROP CONSTRAINT" in stripped or "ALTER COLUMN" in stripped))
+            stripped.startswith(("DO $$", "REVOKE ", "DROP POLICY", "CREATE POLICY"))
+            or (
+                "ALTER TABLE" in stripped
+                and (
+                    "ADD CONSTRAINT" in stripped
+                    or "DROP CONSTRAINT" in stripped
+                    or "ALTER COLUMN" in stripped
+                    or "ROW LEVEL SECURITY" in stripped
+                )
+            )
         ):
             return
         adapted = sql.replace("%s", "?")

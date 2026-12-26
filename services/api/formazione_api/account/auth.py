@@ -136,12 +136,14 @@ def utente_corrente(
 
     user_meta = payload.get("user_metadata") or {}
     referral_code = user_meta.get("referral_code")
+    invite_token = user_meta.get("invite_token")
 
     utente = get_or_create_utente(
         db_path,
         user_id=sub,
         email=email,
         referral_code=referral_code,
+        invite_token=invite_token,
     )
     request.state.utente = utente
     return utente

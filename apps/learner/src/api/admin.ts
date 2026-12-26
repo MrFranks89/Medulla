@@ -2,11 +2,19 @@ import { authedFetch } from './account';
 import { apiErrorMessage } from './errors';
 import { apiUrl } from './documents';
 
+export type AdminManagedPlan = 'base' | 'pro' | 'ultra';
+export type AdminRoleSource = 'environment' | 'console' | null;
+
 export interface AdminUserSummary {
   user_id: string;
   email: string | null;
   nome_visualizzato: string | null;
   piano: string;
+  is_admin?: boolean;
+  admin_source?: AdminRoleSource;
+  admin_revocable?: boolean;
+  admin_granted_by?: string | null;
+  admin_granted_at?: string | null;
   registrato_il: string | null;
   ultimo_accesso_il: string | null;
   attivo_30_giorni: boolean;
@@ -51,12 +59,40 @@ export interface AdminUserHistory {
   user: AdminUserSummary;
   registrations: Array<Record<string, unknown>>;
   plan_history: Array<Record<string, unknown>>;
+  admin_audit?: Array<Record<string, unknown>>;
   transactions: Array<Record<string, unknown>>;
   invites_sent: Array<Record<string, unknown>>;
   invites_received: Array<Record<string, unknown>>;
   duels: Array<Record<string, unknown>>;
   gamification: Array<Record<string, unknown>>;
   documents: AdminDocumentItem[];
+}
+
+export interface AdminPlanChangeResult {
+  changed: boolean;
+  user_id: string;
+  piano_precedente: AdminManagedPlan;
+  piano_nuovo: AdminManagedPlan;
+  motivo: string;
+  attore_email: string;
+  aggiornato_il: string;
+}
+
+export interface AdminRoleUpdateResult {
+  changed: boolean;
+  user_id: string;
+  is_admin: boolean;
+  admin_source: AdminRoleSource;
+  admin_revocable: boolean;
+  admin_granted_by: string | null;
+  admin_granted_at: string | null;
+}
+
+export interface AdminDeleteUserResult {
+  deleted: boolean;
+  idempotent: boolean;
+  user_id: string;
+  job: Record<string, unknown>;
 }
 
 async function readAdmin<T>(path: string, fallback: string): Promise<T> {
@@ -66,15 +102,75 @@ async function readAdmin<T>(path: string, fallback: string): Promise<T> {
   return data as T;
 }
 
+async function mutateAdmin<T>(
+  path: string,
+  method: 'PATCH' | 'DELETE',
+  body: Record<string, unknown>,
+  fallback: string,
+): Promise<T> {
+  const response = await authedFetch(path, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(apiErrorMessage(data, fallback));
+  return data as T;
+}
+
 export function getAdminDashboard(q = ''): Promise<AdminDashboardData> {
   const suffix = q.trim() ? `?q=${encodeURIComponent(q.trim())}` : '';
-  return readAdmin<AdminDashboardData>(`/admin/dashboard${suffix}`, 'Impossibile caricare il pannello amministratore.');
+  return readAdmin<AdminDashboardData>(
+    `/admin/dashboard${suffix}`,
+    'Impossibile caricare il pannello amministratore.',
+  );
 }
 
 export function getAdminUserHistory(userId: string): Promise<AdminUserHistory> {
   return readAdmin<AdminUserHistory>(
     `/admin/users/${encodeURIComponent(userId)}`,
     'Impossibile caricare lo storico utente.',
+  );
+}
+
+export function updateAdminUserPlan(
+  userId: string,
+  piano: AdminManagedPlan,
+): Promise<AdminPlanChangeResult> {
+  if (!['base', 'pro', 'ultra'].includes(piano)) {
+    return Promise.reject(new Error('Piano non valido.'));
+  }
+  return mutateAdmin<AdminPlanChangeResult>(
+    `/admin/users/${encodeURIComponent(userId)}/plan`,
+    'PATCH',
+    { piano },
+    'Impossibile aggiornare il piano utente.',
+  );
+}
+
+export function updateAdminUserRole(
+  userId: string,
+  isAdmin: boolean,
+): Promise<AdminRoleUpdateResult> {
+  return mutateAdmin<AdminRoleUpdateResult>(
+    `/admin/users/${encodeURIComponent(userId)}/admin-role`,
+    'PATCH',
+    { is_admin: isAdmin },
+    isAdmin
+      ? 'Impossibile promuovere l’utente ad amministratore.'
+      : 'Impossibile revocare il ruolo amministratore.',
+  );
+}
+
+export function deleteAdminUser(
+  userId: string,
+  confirmEmail: string,
+): Promise<AdminDeleteUserResult> {
+  return mutateAdmin<AdminDeleteUserResult>(
+    `/admin/users/${encodeURIComponent(userId)}`,
+    'DELETE',
+    { confirm_email: confirmEmail.trim() },
+    'Impossibile eliminare definitivamente l’account utente.',
   );
 }
 

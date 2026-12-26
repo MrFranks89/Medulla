@@ -288,16 +288,35 @@ def elabora_evento_webhook(
             if nuovo_stato == "completed":
                 u_row = conn.execute("SELECT email, piano FROM utenti WHERE user_id = ?", (user_id,)).fetchone()
                 piano_prec = str(u_row["piano"]).lower() if (u_row and u_row["piano"]) else "base"
-                conn.execute("UPDATE utenti SET piano = ?, aggiornato_il = ? WHERE user_id = ?", (piano, now_iso, user_id))
+                # Protezione: un webhook tardivo di una transazione anteriore a un cambio manuale admin
+                # non sovrascrive il piano impostato successivamente dall'amministratore.
+                occurred_at = str(payload.get("occurred_at") or creato_il)
+                admin_override = conn.execute(
+                    """
+                    SELECT creato_il FROM audit_cambi_piano
+                    WHERE user_id = ? AND motivo = 'admin_manual'
+                    ORDER BY creato_il DESC, id DESC LIMIT 1
+                    """,
+                    (user_id,),
+                ).fetchone()
+                superseded_by_admin = bool(
+                    admin_override and str(admin_override["creato_il"]) > occurred_at
+                )
+                if not superseded_by_admin:
+                    conn.execute("UPDATE utenti SET piano = ?, aggiornato_il = ? WHERE user_id = ?", (piano, now_iso, user_id))
                 registra_audit_piano(
                     conn,
                     user_id=user_id,
                     piano_precedente=piano_prec,
-                    piano_nuovo=piano,
-                    motivo="payment_completed",
+                    piano_nuovo=piano_prec if superseded_by_admin else piano,
+                    motivo="payment_completed_superseded_by_admin" if superseded_by_admin else "payment_completed",
                     transaction_id=tx_id,
                     evento_webhook_id=event_id,
-                    dettagli={"billing_period": billing_period, "sconto_centesimi": prezzo["sconto_centesimi"]},
+                    dettagli={
+                        "billing_period": billing_period,
+                        "sconto_centesimi": prezzo["sconto_centesimi"],
+                        "superseded_by_admin": superseded_by_admin,
+                    },
                     now_iso=now_iso,
                 )
                 # ADDENDUM: acquisto Ultra NON genera voucher; primo acquisto Pro di invitato referral di Ultra SÌ.

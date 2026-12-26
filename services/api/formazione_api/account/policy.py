@@ -108,11 +108,13 @@ def normalizza_piano(raw: str | None) -> PianoCommerciale:
 
 
 def is_admin_utente(utente: Any) -> bool:
-    """Autorizzazione amministratore verificata esclusivamente lato server."""
+    """Autorizzazione amministratore verificata esclusivamente lato server (ADMIN_EMAILS o ruoli_admin DB)."""
     if utente is None:
         return not is_auth_required()
     email = getattr(utente, "email", None)
     if is_admin_email(email):
+        return True
+    if getattr(utente, "is_admin_ruolo", False) is True:
         return True
     if not is_auth_required() and getattr(utente, "user_id", None) == "local":
         return True

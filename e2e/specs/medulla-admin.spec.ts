@@ -1,0 +1,217 @@
+import { expect, test, type Page, type Route } from '@playwright/test';
+
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Device-Id',
+};
+
+async function fulfillJson(route: Route, body: unknown, status = 200) {
+  await route.fulfill({
+    status,
+    headers: { 'Content-Type': 'application/json', ...CORS_HEADERS },
+    body: JSON.stringify(body),
+  });
+}
+
+async function setupAdminMocks(page: Page, opts: { isAdmin: boolean; piano: 'base' | 'pro' | 'ultra' }) {
+  const { isAdmin, piano } = opts;
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await page.addInitScript(() => {
+    window.localStorage.setItem('@civis_auth_token', 'e2e-admin-jwt');
+  });
+
+  const state = {
+    users: [
+      {
+        user_id: 'u-boss',
+        email: 'boss@medulla.test',
+        nome_visualizzato: 'Boss',
+        piano: 'base',
+        is_admin: true,
+        admin_source: 'environment',
+        admin_revocable: false,
+        registrato_il: '2026-12-01T10:00:00Z',
+        ultimo_accesso_il: '2026-12-26T10:00:00Z',
+        attivo_30_giorni: true,
+        documents_count: 1,
+        courses_count: 1,
+        duels_count: 0,
+        gamification_count: 0,
+        gaming_count: 0,
+      },
+      {
+        user_id: 'u-alice',
+        email: 'alice@medulla.test',
+        nome_visualizzato: 'Alice',
+        piano: 'base',
+        is_admin: false,
+        admin_source: null as 'console' | null,
+        admin_revocable: false,
+        registrato_il: '2026-12-10T10:00:00Z',
+        ultimo_accesso_il: '2026-12-25T10:00:00Z',
+        attivo_30_giorni: true,
+        documents_count: 1,
+        courses_count: 1,
+        duels_count: 0,
+        gamification_count: 0,
+        gaming_count: 0,
+      },
+    ],
+  };
+
+  await page.route('**/*', async (route) => {
+    const reqUrl = route.request().url();
+    if (!reqUrl.startsWith('http://127.0.0.1:8000') && !reqUrl.startsWith('http://localhost:8000')) {
+      await route.continue();
+      return;
+    }
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: CORS_HEADERS });
+      return;
+    }
+    const url = new URL(reqUrl);
+    const p = url.pathname;
+    const method = route.request().method();
+
+    if (p === '/health') {
+      await fulfillJson(route, { status: 'ok', ocrAvailable: true });
+      return;
+    }
+    if (p === '/impostazioni' || p === '/settings/ai' || p === '/impostazioni/ai') {
+      await fulfillJson(route, { configured: true, provider: 'groq', model: 'llama', providerConfigurato: true });
+      return;
+    }
+    if (p === '/generazione/config') {
+      await fulfillJson(route, { configured: true, provider: 'groq', missing: [] });
+      return;
+    }
+    if (p === '/auth/config') {
+      await fulfillJson(route, { auth_required: true, supabase_url: 'https://e2e.supabase.co', ocrAvailable: true, ocrAutoDefault: false });
+      return;
+    }
+    if (p === '/account/me' || p === '/me') {
+      await fulfillJson(route, {
+        user_id: isAdmin ? 'u-boss' : 'u-alice',
+        email: isAdmin ? 'boss@medulla.test' : 'alice@medulla.test',
+        nome_visualizzato: isAdmin ? 'Boss' : 'Alice',
+        piano_effettivo: piano,
+        is_admin: isAdmin,
+        limite_base: 1,
+        corsi_extra_referral: 0,
+        limite_effettivo: 1,
+        corsi_usati: 0,
+        auth_required: true,
+        permessi: { mappa_concettuale: true, ripasso_dinamico_sfida: true, ripetizione_voce: true, duelli_creazione: true, quiz_illimitati: true, pubblicita: false, documento_completo: true },
+        quota_mensile: null,
+      });
+      return;
+    }
+    if (p === '/account/policy') {
+      await fulfillJson(route, { policy: { piano, is_admin: isAdmin, permessi: {} }, quota: null });
+      return;
+    }
+    if (p === '/admin/dashboard') {
+      if (!isAdmin) return fulfillJson(route, { detail: { code: 'ADMIN_REQUIRED' } }, 403);
+      await fulfillJson(route, {
+        stats: { users_total: state.users.length, active_users_30d: state.users.length, courses_generated: 2, gaming_developed: 0, documents_uploaded: 2, duels_total: 0, active_definition: '30g', gaming_definition: 'gaming' },
+        users: state.users,
+        total: state.users.length,
+        hasMore: false,
+      });
+      return;
+    }
+    if (p.startsWith('/admin/users/u-alice/plan') && method === 'PATCH') {
+      const body = route.request().postDataJSON();
+      const target = state.users.find((u) => u.user_id === 'u-alice')!;
+      const prev = target.piano;
+      target.piano = body.piano;
+      await fulfillJson(route, { changed: prev !== body.piano, user_id: 'u-alice', piano_precedente: prev, piano_nuovo: body.piano, motivo: 'admin_manual', attore_email: 'boss@medulla.test', aggiornato_il: '2026-12-26T12:00:00Z' });
+      return;
+    }
+    if (p.startsWith('/admin/users/u-alice/admin-role') && method === 'PATCH') {
+      const body = route.request().postDataJSON();
+      const target = state.users.find((u) => u.user_id === 'u-alice')!;
+      target.is_admin = Boolean(body.is_admin);
+      target.admin_source = target.is_admin ? 'console' : null;
+      target.admin_revocable = target.is_admin;
+      await fulfillJson(route, { changed: true, user_id: 'u-alice', is_admin: target.is_admin, admin_source: target.admin_source, admin_revocable: target.admin_revocable, admin_granted_by: 'boss@medulla.test', admin_granted_at: '2026-12-26T12:00:00Z' });
+      return;
+    }
+    if (p === '/admin/users/u-alice' && method === 'DELETE') {
+      state.users = state.users.filter((u) => u.user_id !== 'u-alice');
+      await fulfillJson(route, { deleted: true, idempotent: false, user_id: 'u-alice', job: { stato: 'completed' } });
+      return;
+    }
+    if (p.startsWith('/admin/users/') && method === 'GET') {
+      const uid = p.split('/').pop();
+      const found = state.users.find((u) => u.user_id === uid);
+      if (!found) return fulfillJson(route, { detail: { message: 'Not found' } }, 404);
+      await fulfillJson(route, {
+        user: found,
+        registrations: [],
+        plan_history: [],
+        admin_audit: [],
+        transactions: [],
+        invites_sent: [],
+        invites_received: [],
+        duels: [],
+        gamification: [],
+        documents: [],
+      });
+      return;
+    }
+    if (p === '/vouchers/me') return fulfillJson(route, { vouchers: [] });
+    if (p === '/referral/me') return fulfillJson(route, { codice: 'REF-001', registrazioni_accreditate: 0, registrazioni_non_accreditate: 0, corsi_extra_guadagnati: 0, tetto_corsi_extra: 5, ultime_registrazioni: [] });
+    if (p === '/duels') return fulfillJson(route, { duels: [] });
+    if (p === '/account/courses') return fulfillJson(route, { courses: [] });
+    if (p === '/account/materials') return fulfillJson(route, { materials: [] });
+    if (p === '/funzioni') return fulfillJson(route, { funzioni: [] });
+    await fulfillJson(route, {});
+  });
+}
+
+test.describe('Badge Amministratore e Gestione Utenti Admin (Desktop & Mobile)', () => {
+  test('Profilo: admin vede Piano Base + Amministratore senza overflow; utente normale non vede Amministratore', async ({ page }) => {
+    await setupAdminMocks(page, { isAdmin: true, piano: 'base' });
+    await page.goto('/');
+    await page.getByRole('button', { name: /Profilo & Rete/i }).click();
+    await expect(page.getByText('Piano Base')).toBeVisible();
+    await expect(page.getByText('Amministratore', { exact: true })).toBeVisible();
+    const overflowAdmin = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2);
+    expect(overflowAdmin).toBe(false);
+
+    await setupAdminMocks(page, { isAdmin: false, piano: 'pro' });
+    await page.goto('/');
+    await page.getByRole('button', { name: /Profilo & Rete/i }).click();
+    await expect(page.getByText('Piano Pro')).toBeVisible();
+    await expect(page.getByText('Amministratore', { exact: true })).toHaveCount(0);
+  });
+
+  test('Console Admin in Impostazioni: cambio piano, promozione/revoca ed eliminazione senza overflow', async ({ page }) => {
+    await setupAdminMocks(page, { isAdmin: true, piano: 'base' });
+    await page.goto('/');
+    await page.getByRole('button', { name: /Impostazioni/i }).click();
+    await expect(page.getByText('Console utenti e attività')).toBeVisible();
+
+    // Apri Alice -> cambia piano -> promuovi -> revoca -> elimina
+    await page.getByRole('button', { name: /Apri storico alice@medulla.test/i }).click();
+    await expect(page.getByText('Gestione account')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Seleziona Piano Pro' }).click();
+    await page.getByRole('button', { name: 'Conferma cambio piano' }).click();
+    await expect(page.getByText('Piano aggiornato da Piano Base a Piano Pro.')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Promuovi amministratore' }).click();
+    await page.getByRole('button', { name: 'Conferma promozione' }).click();
+    await expect(page.getByText('Ruolo Amministratore assegnato con successo.')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Elimina utente' }).click();
+    await page.getByLabel('Conferma email utente da eliminare').fill('alice@medulla.test');
+    await page.getByRole('button', { name: 'Conferma eliminazione definitiva' }).click();
+    await expect(page.getByText('Utente alice@medulla.test eliminato definitivamente.')).toBeVisible();
+
+    const hasOverflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2);
+    expect(hasOverflow).toBe(false);
+  });
+});
