@@ -45,6 +45,7 @@ async function setupAdminMocks(page: Page, opts: { isAdmin: boolean; piano: 'bas
         email: 'alice@medulla.test',
         nome_visualizzato: 'Alice',
         piano: 'base',
+        account_status: 'active',
         is_admin: false,
         admin_source: null as 'console' | null,
         admin_revocable: false,
@@ -53,6 +54,25 @@ async function setupAdminMocks(page: Page, opts: { isAdmin: boolean; piano: 'bas
         attivo_30_giorni: true,
         documents_count: 1,
         courses_count: 1,
+        duels_count: 0,
+        gamification_count: 0,
+        gaming_count: 0,
+      },
+      {
+        user_id: 'u-deleted',
+        email: 'eliminato@medulla.test',
+        nome_visualizzato: null,
+        piano: 'pro',
+        account_status: 'deleted',
+        is_admin: false,
+        admin_source: null as 'console' | null,
+        admin_revocable: false,
+        registrato_il: '2026-11-01T10:00:00Z',
+        eliminato_il: '2026-12-20T10:00:00Z',
+        ultimo_accesso_il: null,
+        attivo_30_giorni: false,
+        documents_count: 0,
+        courses_count: 0,
         duels_count: 0,
         gamification_count: 0,
         gaming_count: 0,
@@ -143,12 +163,45 @@ async function setupAdminMocks(page: Page, opts: { isAdmin: boolean; piano: 'bas
       await fulfillJson(route, { deleted: true, idempotent: false, user_id: 'u-alice', job: { stato: 'completed' } });
       return;
     }
+    if (p === '/admin/storage-legacy/config-check') {
+      if (!isAdmin) return fulfillJson(route, { detail: { code: 'ADMIN_REQUIRED' } }, 403);
+      return fulfillJson(route, {
+        data_dir_label: 'data',
+        data_dir_exists: true,
+        storage_backend: 'supabase',
+        bucket: 'medulla-storage',
+        service_role_configured: true,
+        database_url_configured: true,
+        inventory_module_available: true,
+        ready: true,
+        reasons: [],
+        read_only: true,
+        migration_executed: false,
+      });
+    }
+    if (p === '/admin/storage-legacy/inventory') {
+      if (!isAdmin) return fulfillJson(route, { detail: { code: 'ADMIN_REQUIRED' } }, 403);
+      return fulfillJson(route, {
+        status: 'NOT_NEEDED',
+        inventoried_at: '2026-12-27T12:00:00Z',
+        app_version: '0.1.0',
+        counts: { LOCAL_ONLY: 0, MATCH: 1, REMOTE_ONLY: 0, CONFLICT: 0 },
+        local_only_total_bytes: 0,
+        anomalies_count: 0,
+        anomalies_by_type: {},
+        read_only: true,
+        migration_executed: false,
+      });
+    }
     if (p.startsWith('/admin/users/') && method === 'GET') {
       const uid = p.split('/').pop();
       const found = state.users.find((u) => u.user_id === uid);
       if (!found) return fulfillJson(route, { detail: { message: 'Not found' } }, 404);
+      const isTomb = (found as any).account_status === 'deleted';
       await fulfillJson(route, {
         user: found,
+        is_deleted_tombstone: isTomb,
+        deletion_job: isTomb ? { stato: 'completed', completato_il: '2026-12-20T10:00:00Z' } : null,
         registrations: [],
         plan_history: [],
         admin_audit: [],
@@ -210,6 +263,28 @@ test.describe('Badge Amministratore e Gestione Utenti Admin (Desktop & Mobile)',
     await page.getByLabel('Conferma email utente da eliminare').fill('alice@medulla.test');
     await page.getByRole('button', { name: 'Conferma eliminazione definitiva' }).click();
     await expect(page.getByText('Utente alice@medulla.test eliminato definitivamente.')).toBeVisible();
+
+    // Verifica tabella 7 colonne, tombstone cancellato e diagnostica storage read-only
+    for (const col of [
+      'Mail registrazione',
+      'Data registrazione',
+      'Tipo abbonamento',
+      'Stato',
+      'Numero documenti',
+      'Numero corsi',
+      'Numero gaming',
+    ]) {
+      await expect(page.getByText(col, { exact: true }).last()).toBeVisible();
+    }
+    await page.getByRole('button', { name: /Apri storico eliminato@medulla.test/i }).click();
+    await expect(page.getByText('Account cancellato definitivamente')).toBeVisible();
+    await expect(page.getByText('Gestione account')).toHaveCount(0);
+    await page.getByRole('button', { name: /Torna all'elenco/i }).click();
+
+    await page.getByRole('button', { name: 'Verifica configurazione storage legacy' }).click();
+    await expect(page.getByText('Configurazione: Pronta')).toBeVisible();
+    await page.getByRole('button', { name: 'Esegui inventario read-only storage legacy' }).click();
+    await expect(page.getByText('Esito inventario: NOT_NEEDED')).toBeVisible();
 
     const hasOverflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2);
     expect(hasOverflow).toBe(false);

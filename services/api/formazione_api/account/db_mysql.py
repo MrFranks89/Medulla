@@ -14,6 +14,7 @@ from .migrazioni_010 import MYSQL_MIGRAZIONE_010
 from .migrazioni_011 import MYSQL_MIGRAZIONE_011
 from .migrazioni_012 import MYSQL_MIGRAZIONE_012, TABLE_MAP_012
 from .migrazioni_013 import MYSQL_MIGRAZIONE_013, TABLE_MAP_013
+from .migrazioni_014 import MYSQL_MIGRAZIONE_014
 from .mysql_pool import (
     MySQLConfig,
     MySQLConnectionPool,
@@ -190,6 +191,7 @@ MYSQL_MIGRAZIONI: list[tuple[int, str, list[str]]] = [
     (11, "011_source_referral_id_varchar_160", MYSQL_MIGRAZIONE_011),
     (12, "012_inviti_referral_e_outbox_invitee", MYSQL_MIGRAZIONE_012),
     (13, "013_ruoli_admin_audit_e_eliminazioni", MYSQL_MIGRAZIONE_013),
+    (14, "014_eliminazioni_metadati_storici", MYSQL_MIGRAZIONE_014),
 ]
 
 

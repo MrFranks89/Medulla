@@ -140,6 +140,14 @@ def elimina_utente_admin(
             step_db = int(j_row["step_db_done"]) if j_row else 0
             tentativi = (int(j_row["tentativi"]) + 1) if j_row else 1
             creato_il = j_row["creato_il"] if j_row else now
+            target_reg_il = (
+                (j_row["target_registrato_il"] if (j_row and "target_registrato_il" in j_row.keys()) else None)
+                or (u_row["creato_il"] if u_row else None)
+            )
+            target_piano = (
+                (j_row["target_piano"] if (j_row and "target_piano" in j_row.keys()) else None)
+                or ((u_row["piano"] or "base") if u_row else None)
+            )
 
             conn.execute(
                 "INSERT OR REPLACE INTO utenti_eliminati (user_id, eliminato_il) VALUES (?, ?)",
@@ -150,12 +158,14 @@ def elimina_utente_admin(
                 INSERT OR REPLACE INTO eliminazioni_account_job (
                     user_id, target_email_norm, richiesto_da_user_id, richiesto_da_email,
                     stato, step_db_done, step_storage_done, step_auth_done,
-                    ultimo_errore, tentativi, creato_il, aggiornato_il, completato_il
-                ) VALUES (?, ?, ?, ?, 'in_progress', ?, ?, ?, NULL, ?, ?, ?, NULL)
+                    ultimo_errore, tentativi, creato_il, aggiornato_il, completato_il,
+                    target_registrato_il, target_piano
+                ) VALUES (?, ?, ?, ?, 'in_progress', ?, ?, ?, NULL, ?, ?, ?, NULL, ?, ?)
                 """,
                 (
                     target_user_id, expected_email, attore.user_id, _email_norm(attore.email) or None,
                     step_db, step_storage, step_auth, tentativi, creato_il, now,
+                    target_reg_il, target_piano,
                 ),
             )
             _registra_audit_admin(

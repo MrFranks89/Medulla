@@ -133,6 +133,15 @@ def cambia_piano_admin(
         with db_transaction(conn):
             row = conn.execute("SELECT * FROM utenti WHERE user_id = ?", (target_user_id,)).fetchone()
             if not row:
+                try:
+                    tomb = conn.execute(
+                        "SELECT 1 FROM eliminazioni_account_job WHERE user_id = ? AND stato = 'completed'",
+                        (target_user_id,),
+                    ).fetchone()
+                except DB_OPERATIONAL_ERRORS:
+                    tomb = None
+                if tomb:
+                    raise AdminActionError("USER_DELETED", "Account già eliminato definitivamente: operazione non consentita.", 409)
                 raise AdminActionError("USER_NOT_FOUND", "Utente non trovato.", 404)
             piano_prec = normalizza_piano(row["piano"])
             if piano_prec == target_piano:
@@ -204,6 +213,15 @@ def aggiorna_ruolo_admin(
         with db_transaction(conn):
             row = conn.execute("SELECT * FROM utenti WHERE user_id = ?", (target_user_id,)).fetchone()
             if not row:
+                try:
+                    tomb = conn.execute(
+                        "SELECT 1 FROM eliminazioni_account_job WHERE user_id = ? AND stato = 'completed'",
+                        (target_user_id,),
+                    ).fetchone()
+                except DB_OPERATIONAL_ERRORS:
+                    tomb = None
+                if tomb:
+                    raise AdminActionError("USER_DELETED", "Account già eliminato definitivamente: operazione non consentita.", 409)
                 raise AdminActionError("USER_NOT_FOUND", "Utente non trovato.", 404)
             ruoli = mappa_ruoli_admin_attivi(conn)
             info = risolvi_info_admin(target_user_id, row["email"], ruoli)

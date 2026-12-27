@@ -10,6 +10,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from .admin_tombstones import dettaglio_tombstone, elenca_tombstone_completati
 from .admin_user_delete import elimina_utente_admin
 from .admin_user_ops import (
     AdminActionError,
@@ -87,15 +88,18 @@ def _sintesi_utente(
     counts = storage_counts.get(uid, {})
     games = duel_counts.get(uid, 0) + int(counts.get("gamification_count", 0))
     admin_info = risolvi_info_admin(uid, row.get("email"), ruoli_attivi)
+    attivo = bool(row.get("ultimo_accesso_il") and str(row["ultimo_accesso_il"]) >= cutoff_iso)
     return {
         "user_id": uid,
         "email": row.get("email"),
         "nome_visualizzato": row.get("nome_visualizzato"),
         "piano": row.get("piano") or "base",
+        "account_status": "active" if attivo else "inactive",
         **admin_info,
         "registrato_il": row.get("creato_il"),
+        "eliminato_il": None,
         "ultimo_accesso_il": row.get("ultimo_accesso_il"),
-        "attivo_30_giorni": bool(row.get("ultimo_accesso_il") and str(row["ultimo_accesso_il"]) >= cutoff_iso),
+        "attivo_30_giorni": attivo,
         "documents_count": int(counts.get("documents_count", 0)),
         "courses_count": int(counts.get("courses_count", 0)),
         "duels_count": duel_counts.get(uid, 0),
@@ -122,7 +126,12 @@ def admin_dashboard(
         duel_counts = _conteggi_duelli(conn)
         ruoli_attivi = mappa_ruoli_admin_attivi(conn)
         rows = _rows(conn, "SELECT * FROM utenti ORDER BY creato_il DESC")
-        tutti = [_sintesi_utente(r, storage_counts, duel_counts, cutoff_iso, ruoli_attivi) for r in rows]
+        attivi_e_inattivi = [
+            _sintesi_utente(r, storage_counts, duel_counts, cutoff_iso, ruoli_attivi) for r in rows
+        ]
+        existing_ids = {u["user_id"] for u in attivi_e_inattivi}
+        cancellati = elenca_tombstone_completati(conn, existing_ids, storage_counts, duel_counts)
+        tutti = attivi_e_inattivi + cancellati
         query = (q or "").strip().lower()
         filtrati = [
             u for u in tutti
@@ -130,12 +139,14 @@ def admin_dashboard(
         ]
         stats = {
             "users_total": len(tutti),
-            "active_users_30d": sum(1 for u in tutti if u["attivo_30_giorni"]),
+            "users_deleted_count": len(cancellati),
+            "users_total_definition": "Include account attivi, non attivi e account eliminati (tombstone completati)",
+            "active_users_30d": sum(1 for u in tutti if u["account_status"] == "active"),
             "courses_generated": sum(u["courses_count"] for u in tutti),
             "gaming_developed": sum(u["gaming_count"] for u in tutti),
             "documents_uploaded": sum(u["documents_count"] for u in tutti),
             "duels_total": sum(duel_counts.values()),
-            "active_definition": "Ultimo accesso negli ultimi 30 giorni",
+            "active_definition": "Ultimo accesso negli ultimi 30 giorni (esclusi account cancellati)",
             "gaming_definition": "Duelli a cui l'utente ha partecipato + risorse gamification sviluppate",
         }
         return {
@@ -162,13 +173,21 @@ def admin_user_history(
     conn = open_db(resolve_db_path(base_root))
     try:
         row = conn.execute("SELECT * FROM utenti WHERE user_id = ?", (user_id,)).fetchone()
-        if not row:
-            raise HTTPException(404, detail={"code": "USER_NOT_FOUND", "message": "Utente non trovato."})
         storage_counts = _conteggi_storage(conn)
         duel_counts = _conteggi_duelli(conn)
+        if not row:
+            tomb = dettaglio_tombstone(conn, user_id, storage_counts, duel_counts)
+            if tomb is not None:
+                return tomb
+            raise HTTPException(404, detail={"code": "USER_NOT_FOUND", "message": "Utente non trovato."})
         ruoli_attivi = mappa_ruoli_admin_attivi(conn)
         cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
         summary = _sintesi_utente(dict(row), storage_counts, duel_counts, cutoff_iso, ruoli_attivi)
+        try:
+            job_row = conn.execute("SELECT * FROM eliminazioni_account_job WHERE user_id = ?", (user_id,)).fetchone()
+            deletion_job = dict(job_row) if job_row else None
+        except DB_OPERATIONAL_ERRORS:
+            deletion_job = None
         all_users = {
             str(r["user_id"]): r
             for r in _rows(conn, "SELECT user_id, email, nome_visualizzato FROM utenti")
@@ -249,6 +268,8 @@ def admin_user_history(
         })
     return {
         "user": summary,
+        "is_deleted_tombstone": False,
+        "deletion_job": deletion_job,
         "registrations": registrations,
         "plan_history": plan_history,
         "admin_audit": admin_audit,
@@ -283,12 +304,7 @@ def patch_admin_user_plan(
     """Cambio piano manuale controllato (upgrade/downgrade) con audit transazionale."""
     richiedi_admin(utente)
     try:
-        return cambia_piano_admin(
-            _base_root(request),
-            target_user_id=user_id,
-            nuovo_piano=body.piano,
-            attore=utente,
-        )
+        return cambia_piano_admin(_base_root(request), target_user_id=user_id, nuovo_piano=body.piano, attore=utente)
     except AdminActionError as exc:
         raise HTTPException(exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc
 
@@ -303,12 +319,7 @@ def patch_admin_user_role(
     """Promozione o revoca ruolo amministratore con protezioni anti-lockout."""
     richiedi_admin(utente)
     try:
-        return aggiorna_ruolo_admin(
-            _base_root(request),
-            target_user_id=user_id,
-            grant=body.is_admin,
-            attore=utente,
-        )
+        return aggiorna_ruolo_admin(_base_root(request), target_user_id=user_id, grant=body.is_admin, attore=utente)
     except AdminActionError as exc:
         raise HTTPException(exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc
 

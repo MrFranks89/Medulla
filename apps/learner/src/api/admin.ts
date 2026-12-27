@@ -4,18 +4,21 @@ import { apiUrl } from './documents';
 
 export type AdminManagedPlan = 'base' | 'pro' | 'ultra';
 export type AdminRoleSource = 'environment' | 'console' | null;
+export type AdminAccountStatus = 'active' | 'inactive' | 'deleted';
 
 export interface AdminUserSummary {
   user_id: string;
   email: string | null;
   nome_visualizzato: string | null;
-  piano: string;
+  piano: string | null;
+  account_status?: AdminAccountStatus;
   is_admin?: boolean;
   admin_source?: AdminRoleSource;
   admin_revocable?: boolean;
   admin_granted_by?: string | null;
   admin_granted_at?: string | null;
   registrato_il: string | null;
+  eliminato_il?: string | null;
   ultimo_accesso_il: string | null;
   attivo_30_giorni: boolean;
   documents_count: number;
@@ -28,6 +31,8 @@ export interface AdminUserSummary {
 export interface AdminDashboardData {
   stats: {
     users_total: number;
+    users_deleted_count?: number;
+    users_total_definition?: string;
     active_users_30d: number;
     courses_generated: number;
     gaming_developed: number;
@@ -57,6 +62,8 @@ export interface AdminDocumentItem {
 
 export interface AdminUserHistory {
   user: AdminUserSummary;
+  is_deleted_tombstone?: boolean;
+  deletion_job?: Record<string, unknown> | null;
   registrations: Array<Record<string, unknown>>;
   plan_history: Array<Record<string, unknown>>;
   admin_audit?: Array<Record<string, unknown>>;
@@ -171,6 +178,51 @@ export function deleteAdminUser(
     'DELETE',
     { confirm_email: confirmEmail.trim() },
     'Impossibile eliminare definitivamente l’account utente.',
+  );
+}
+
+export interface StorageLegacyConfigCheck {
+  data_dir_label: string;
+  data_dir_exists: boolean;
+  storage_backend: string;
+  bucket: string;
+  service_role_configured: boolean;
+  database_url_configured: boolean;
+  inventory_module_available: boolean;
+  ready: boolean;
+  reasons: string[];
+  read_only: boolean;
+  migration_executed: boolean;
+}
+
+export interface StorageLegacyInventoryReport {
+  status: 'NOT_NEEDED' | 'READY_FOR_BACKUP' | 'ATTENTION_REQUIRED';
+  inventoried_at: string;
+  app_version: string;
+  counts: {
+    LOCAL_ONLY: number;
+    MATCH: number;
+    REMOTE_ONLY: number;
+    CONFLICT: number;
+  };
+  local_only_total_bytes: number;
+  anomalies_count: number;
+  anomalies_by_type: Record<string, number>;
+  read_only: boolean;
+  migration_executed: boolean;
+}
+
+export function getStorageLegacyConfigCheck(): Promise<StorageLegacyConfigCheck> {
+  return readAdmin<StorageLegacyConfigCheck>(
+    '/admin/storage-legacy/config-check',
+    'Impossibile verificare la configurazione storage legacy.',
+  );
+}
+
+export function getStorageLegacyInventory(): Promise<StorageLegacyInventoryReport> {
+  return readAdmin<StorageLegacyInventoryReport>(
+    '/admin/storage-legacy/inventory',
+    'Impossibile eseguire l’inventario read-only dello storage legacy.',
   );
 }
 

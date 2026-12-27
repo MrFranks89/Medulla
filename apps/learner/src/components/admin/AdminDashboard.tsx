@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -20,6 +19,8 @@ import {
   type AdminUserSummary,
 } from '../../api/admin';
 import { AdminUserManagementSection } from './AdminUserManagementSection';
+import { AdminUsersTable } from './AdminUsersTable';
+import { AdminStorageLegacyPanel } from './AdminStorageLegacyPanel';
 
 function dataLeggibile(value: unknown): string {
   if (!value) return '—';
@@ -125,29 +126,11 @@ export function AdminDashboard() {
             <Button label="Cerca" onPress={() => void carica(query)} />
           </View>
           <Text style={[styles.sectionTitle, { color: C.text }]}>Elenco generale utenti · {dashboard?.total ?? 0}</Text>
-          {dashboard?.users.map((user) => (
-            <Pressable
-              key={user.user_id}
-              accessibilityRole="button"
-              accessibilityLabel={`Apri storico ${user.email || user.user_id}`}
-              onPress={() => void apriUtente(user)}
-              style={[styles.userRow, { borderColor: C.border, backgroundColor: C.surfaceHover }]}
-            >
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.userName, { color: C.text }]}>{user.nome_visualizzato || user.email || user.user_id}</Text>
-                <Text style={[styles.note, { color: C.textMuted }]}>{user.email || user.user_id}</Text>
-                <Text style={[styles.note, { color: C.textMuted }]}>Registrato: {dataLeggibile(user.registrato_il)}</Text>
-              </View>
-              <View style={styles.userNumbers}>
-                <Text style={{ color: C.text }}>
-                  {user.piano.toUpperCase()}
-                  {user.is_admin ? ` · Amministratore (${user.admin_source || 'console'})` : ''}
-                  {user.attivo_30_giorni ? ' · attivo' : ''}
-                </Text>
-                <Text style={[styles.note, { color: C.textMuted }]}>{user.documents_count} documenti · {user.courses_count} corsi · {user.gaming_count} gaming</Text>
-              </View>
-            </Pressable>
-          ))}
+          <AdminUsersTable
+            users={dashboard?.users ?? []}
+            onSelectUser={(user) => void apriUtente(user)}
+          />
+          <AdminStorageLegacyPanel />
         </>
       )}
 
@@ -155,28 +138,54 @@ export function AdminDashboard() {
         <ScrollView style={styles.history} nestedScrollEnabled>
           <Text style={[styles.sectionTitle, { color: C.text }]}>Storiografico di {history.user.email || history.user.user_id}</Text>
           <Text style={[styles.note, { color: C.textMuted }]}>
-            Piano attivo: {history.user.piano}
+            Piano attivo: {history.user.piano || '—'}
             {history.user.is_admin ? ` · Amministratore (${history.user.admin_source || 'console'})` : ''}
             {' · '}Ultimo accesso: {dataLeggibile(history.user.ultimo_accesso_il)}
           </Text>
           <Text style={[styles.note, { color: C.textMuted }]}>Documenti {history.user.documents_count} · Corsi {history.user.courses_count} · Gaming {history.user.gaming_count}</Text>
 
-          <AdminUserManagementSection
-            user={history.user}
-            onUserUpdated={async () => {
-              const [updatedHistory, updatedDash] = await Promise.all([
-                getAdminUserHistory(history.user.user_id),
-                getAdminDashboard(query),
-              ]);
-              setHistory(updatedHistory);
-              setDashboard(updatedDash);
-            }}
-            onUserDeleted={async (label) => {
-              setHistory(null);
-              setNotice(`Utente ${label} eliminato definitivamente.`);
-              await carica(query);
-            }}
-          />
+          {history.is_deleted_tombstone || history.user.account_status === 'deleted' ? (
+            <View style={[styles.tombstoneBox, { borderColor: C.border }]}>
+              <Text style={styles.tombstoneTitle}>Account cancellato definitivamente</Text>
+              <Text style={[styles.note, { color: C.textMuted }]}>
+                Eliminato il: {dataLeggibile(history.user.eliminato_il || history.deletion_job?.completato_il)} ·
+                Data registrazione: {dataLeggibile(history.user.registrato_il)} ·
+                Piano al momento dell’eliminazione: {history.user.piano || '—'}
+              </Text>
+              <Text style={[styles.note, { color: C.textMuted }]}>
+                Nessuna modifica piano, ruolo o nuova eliminazione è consentita su un account già cancellato.
+              </Text>
+            </View>
+          ) : (
+            <>
+              {history.deletion_job && history.deletion_job.stato !== 'completed' && (
+                <View style={[styles.tombstoneBox, { borderColor: C.border }]}>
+                  <Text style={styles.tombstoneTitle}>
+                    Stato eliminazione: {valore(history.deletion_job, 'stato')}
+                  </Text>
+                  <Text style={[styles.note, { color: C.textMuted }]}>
+                    Ultimo errore: {valore(history.deletion_job, 'ultimo_errore')}
+                  </Text>
+                </View>
+              )}
+              <AdminUserManagementSection
+                user={history.user}
+                onUserUpdated={async () => {
+                  const [updatedHistory, updatedDash] = await Promise.all([
+                    getAdminUserHistory(history.user.user_id),
+                    getAdminDashboard(query),
+                  ]);
+                  setHistory(updatedHistory);
+                  setDashboard(updatedDash);
+                }}
+                onUserDeleted={async (label) => {
+                  setHistory(null);
+                  setNotice(`Utente ${label} eliminato definitivamente.`);
+                  await carica(query);
+                }}
+              />
+            </>
+          )}
 
           {!!history.admin_audit?.length && (
             <Section title={`Audit amministrativo (${history.admin_audit.length})`}>
@@ -253,4 +262,6 @@ const styles = StyleSheet.create({
   section: { gap: 7, paddingVertical: 12 },
   sectionHeading: { fontSize: 15, fontWeight: '800', color: '#174a70', marginBottom: 3 },
   documentRow: { borderWidth: 1, borderRadius: 10, padding: 10, gap: 6 },
+  tombstoneBox: { borderWidth: 1, borderRadius: 10, padding: 12, gap: 6, marginVertical: 8 },
+  tombstoneTitle: { fontSize: 14, fontWeight: '800', color: '#b91c1c' },
 });
