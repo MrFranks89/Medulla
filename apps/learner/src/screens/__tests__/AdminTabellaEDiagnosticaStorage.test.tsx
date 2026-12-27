@@ -37,6 +37,8 @@ const sampleUsers = [
     nome_visualizzato: 'Attivo',
     piano: 'pro',
     account_status: 'active' as const,
+    is_admin: true,
+    admin_source: 'environment' as const,
     registrato_il: '2026-12-10T10:00:00Z',
     ultimo_accesso_il: '2026-12-26T10:00:00Z',
     attivo_30_giorni: true,
@@ -52,6 +54,8 @@ const sampleUsers = [
     nome_visualizzato: 'Inattivo',
     piano: 'base',
     account_status: 'inactive' as const,
+    is_admin: true,
+    admin_source: 'console' as const,
     registrato_il: '2026-10-01T10:00:00Z',
     ultimo_accesso_il: null,
     attivo_30_giorni: false,
@@ -100,7 +104,7 @@ describe('Parte A e Parte C UI: Tabella Utenti Admin e Diagnostica Storage Legac
     });
   });
 
-  test('AdminUsersTable mostra esattamente le 7 colonne in ordine, stati accessibili e contatori', () => {
+  test('AdminUsersTable mostra 5 colonne compatte, origine admin e contatori unificati', () => {
     const onSelect = jest.fn();
     let r!: ReactTestRenderer.ReactTestRenderer;
     act(() => {
@@ -109,12 +113,10 @@ describe('Parte A e Parte C UI: Tabella Utenti Admin e Diagnostica Storage Legac
     const txt = readText(r);
     const cols = [
       'Mail registrazione',
-      'Data registrazione',
-      'Tipo abbonamento',
+      'Data',
+      'Tipo',
       'Stato',
-      'Numero documenti',
-      'Numero corsi',
-      'Numero gaming',
+      'Doc/Corsi/Game',
     ];
     let lastIdx = -1;
     for (const col of cols) {
@@ -127,6 +129,11 @@ describe('Parte A e Parte C UI: Tabella Utenti Admin e Diagnostica Storage Legac
     expect(txt).toContain('Attivo');
     expect(txt).toContain('Non attivo');
     expect(txt).toContain('Cancellato');
+    expect(txt).toContain('3/2/2');
+    expect(txt).toContain('1/0/0');
+    expect(txt).toContain('0/0/0');
+    expect(txt).toContain('Amministratore (root)');
+    expect(txt).toContain('Amministratore (console)');
     expect(txt).toContain('—');
 
     const rowBtn = r.root.findByProps({ accessibilityLabel: 'Apri storico attivo@medulla.test' });

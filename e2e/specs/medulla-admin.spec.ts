@@ -264,18 +264,29 @@ test.describe('Badge Amministratore e Gestione Utenti Admin (Desktop & Mobile)',
     await page.getByRole('button', { name: 'Conferma eliminazione definitiva' }).click();
     await expect(page.getByText('Utente alice@medulla.test eliminato definitivamente.')).toBeVisible();
 
-    // Verifica tabella 7 colonne, tombstone cancellato e diagnostica storage read-only
+    // Verifica tabella compatta a 5 colonne, tombstone cancellato e diagnostica storage read-only
     for (const col of [
       'Mail registrazione',
-      'Data registrazione',
-      'Tipo abbonamento',
+      'Data',
+      'Tipo',
       'Stato',
-      'Numero documenti',
-      'Numero corsi',
-      'Numero gaming',
+      'Doc/Corsi/Game',
     ]) {
       await expect(page.getByText(col, { exact: true }).last()).toBeVisible();
     }
+    const lastColumn = page.getByText('Doc/Corsi/Game', { exact: true }).last();
+    await lastColumn.scrollIntoViewIfNeeded();
+    const lastColumnBox = await lastColumn.boundingBox();
+    const viewport = page.viewportSize();
+    expect(lastColumnBox).not.toBeNull();
+    expect(viewport).not.toBeNull();
+    expect(lastColumnBox!.x).toBeGreaterThanOrEqual(0);
+    expect(lastColumnBox!.x + lastColumnBox!.width).toBeLessThanOrEqual(viewport!.width + 1);
+    const horizontalMetrics = await page.getByTestId('admin-users-table-scroll').evaluate((node) => ({
+      clientWidth: node.clientWidth,
+      scrollWidth: node.scrollWidth,
+    }));
+    expect(horizontalMetrics.scrollWidth).toBeGreaterThanOrEqual(horizontalMetrics.clientWidth);
     await page.getByRole('button', { name: /Apri storico eliminato@medulla.test/i }).click();
     await expect(page.getByText('Account cancellato definitivamente')).toBeVisible();
     await expect(page.getByText('Gestione account')).toHaveCount(0);
