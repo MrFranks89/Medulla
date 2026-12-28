@@ -1,9 +1,10 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
 import type { ConceptNode, ConceptTree } from '@formazione/contracts';
-import { cancelConceptTree, fetchConceptTree } from '../api/generation';
-import { eInterruzione, useOperazioneInterrompibile } from './operazioni/OperazioneInterrompibile';
+import { ErroreGenerazione } from '../api/errors';
+import { secondiAttesaResidui, testoAttesaRipresa } from '../state/generazione';
+import { useAsyncGenerationJob } from './generation/useAsyncGenerationJob';
 import { Button, Notice, colors, useUiStyles } from './ui';
 import { ConceptTreeViewer } from './ConceptTreeViewer';
 
@@ -22,37 +23,72 @@ export function ConceptTreeSection({
 }) {
   const C = usePalette(), { dark } = useTheme(), s = useUiStyles();
   const [conceptTree, setConceptTree] = useState<ConceptTree | null>(null);
-  const [conceptBusy, setConceptBusy] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [conceptError, setConceptError] = useState('');
-  // Interruzione e conflitto tra operazioni lunghe (richiesta del committente del 21 dicembre 2026).
-  const { esegui, elementoConflitto } = useOperazioneInterrompibile();
-  const interrompiRef = useRef<(() => void) | null>(null);
+  const [failedResumeAt, setFailedResumeAt] = useState<string | null>(null);
+  const [adessoMs, setAdessoMs] = useState(() => Date.now());
+
+  const { activeJob, startConceptJob, cancelJob } = useAsyncGenerationJob({
+    extractionId,
+    jobKind: 'concept_tree',
+    onConceptTreeCompleted: (tree) => {
+      setStarting(false);
+      setConceptError('');
+      setFailedResumeAt(null);
+      setConceptTree(tree);
+    },
+    onStopped: (job) => {
+      setStarting(false);
+      setFailedResumeAt(job.resumeAt ?? null);
+      if (job.status === 'cancelled') {
+        setConceptError(
+          'Generazione della mappa interrotta: i blocchi già elaborati restano salvati e puoi riprenderla quando vuoi.',
+        );
+      } else {
+        setConceptError(job.error?.message || 'Mappa concettuale non disponibile.');
+      }
+    },
+  });
+
+  const conceptBusy = starting || !!activeJob;
+  const resumeAt = activeJob?.resumeAt ?? failedResumeAt ?? null;
+  const secondiAttesa = secondiAttesaResidui(resumeAt, adessoMs);
+
+  useEffect(() => {
+    if (!resumeAt || secondiAttesaResidui(resumeAt) <= 0) return;
+    setAdessoMs(Date.now());
+    const id = setInterval(() => {
+      const now = Date.now();
+      setAdessoMs(now);
+      if (secondiAttesaResidui(resumeAt, now) <= 0) clearInterval(id);
+    }, 1000);
+    return () => clearInterval(id);
+  }, [resumeAt]);
 
   function generateConceptTree() {
-    esegui(
-      'mappa',
-      'la generazione della mappa concettuale',
-      async (segnale, interrompi) => {
-        interrompiRef.current = interrompi;
-        setConceptBusy(true);
-        setConceptError('');
-        try {
-          const tree = await fetchConceptTree(extractionId, excludedPages, segnale);
-          setConceptTree(tree);
-        } catch (e) {
-          if (eInterruzione(e, segnale)) {
-            setConceptError('Generazione della mappa interrotta: i blocchi già elaborati restano salvati e puoi riprenderla quando vuoi.');
-          } else {
-            setConceptError(e instanceof Error ? e.message : 'Mappa concettuale non disponibile.');
-          }
-        } finally {
-          interrompiRef.current = null;
-          setConceptBusy(false);
+    if (conceptBusy || secondiAttesa > 0) return;
+    setStarting(true);
+    setConceptError('');
+    setFailedResumeAt(null);
+    void startConceptJob(excludedPages)
+      .then(() => {
+        setStarting(false);
+      })
+      .catch((e) => {
+        setStarting(false);
+        if (e instanceof ErroreGenerazione && e.attesa?.resumeAt) {
+          setFailedResumeAt(e.attesa.resumeAt);
         }
-      },
-      () => cancelConceptTree(extractionId),
-    );
+        setConceptError(e instanceof Error ? e.message : 'Mappa concettuale non disponibile.');
+      });
   }
+
+  const buttonLabel =
+    secondiAttesa > 0
+      ? `Attendi ${secondiAttesa}s prima di riprendere`
+      : conceptBusy
+        ? 'Generazione mappa in corso…'
+        : "Genera Mappa Concettuale con l'AI";
 
   return (
     <View
@@ -70,25 +106,35 @@ export function ConceptTreeSection({
       </Text>
       <View style={s.row}>
         <Button
-          label={
-            conceptBusy ? 'Generazione mappa in corso…' : "Genera Mappa Concettuale con l'AI"
-          }
-          disabled={conceptBusy || !hasBlocks}
+          label={buttonLabel}
+          disabled={conceptBusy || secondiAttesa > 0 || !hasBlocks}
           onPress={generateConceptTree}
         />
         {conceptBusy && <ActivityIndicator color={dark ? C.teal : colors.teal} size="small" />}
         {conceptBusy && (
-          <Button label="Interrompi" secondary onPress={() => interrompiRef.current?.()} />
+          <Button
+            label="Interrompi"
+            secondary
+            onPress={() => {
+              setStarting(false);
+              void cancelJob();
+            }}
+          />
         )}
       </View>
-      {elementoConflitto}
+      {!!activeJob && activeJob.progress.total > 0 && (
+        <Notice
+          text={`Avanzamento mappa: blocco ${activeJob.progress.completed} di ${activeJob.progress.total}.`}
+        />
+      )}
+      {secondiAttesa > 0 && <Notice text={testoAttesaRipresa(resumeAt, secondiAttesa)} />}
       {!!conceptError && <Notice text={conceptError} error />}
       {conceptTree && conceptTree.complete === false && (
         <View style={localStyles.partialBanner}>
           <Notice text="⚠️ La mappa è parziale: alcuni blocchi non sono stati elaborati." />
           <Button
             label="Riprendi la mappa"
-            disabled={conceptBusy}
+            disabled={conceptBusy || secondiAttesa > 0}
             onPress={generateConceptTree}
           />
         </View>

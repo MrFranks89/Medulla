@@ -7,6 +7,7 @@ from .bozze import errore_forma
 from .errors import GenerationError
 from .lezioni import calcola_copertura_fonti, raggruppa_slide_in_lezioni
 from .models import OPZIONI_VERO_FALSO, Course, ModuleDraft, Source, violazioni_domanda
+from .rate_limit_coord import attendi_prima_di_dimezzare, esegui_con_coordinamento_rate_limit, is_rate_limit_error
 from .selection import create_provider
 from .soglia import SOGLIA_SUPERAMENTO_PERCENTO, errore_soglia_minima, soglia_minima, soglia_predefinita  # noqa: F401 (letti anche come pipeline.*)
 from .source_refs import ripara_lista_refs
@@ -69,29 +70,52 @@ def _e_errore_tpm_o_413(error: BaseException) -> bool:
     return False
 
 
-def _chiama_provider_con_dimezzamento(chunk, provider, dimezzamenti: int = 0) -> tuple[ModuleDraft, list[dict]]:
-    """Chiamata al provider con retry adattivo a dimezzamento su errore 413/TPM (max 2 dimezzamenti)."""
-    try:
+def _puo_dimezzare(chunk: Chunk) -> bool:
+    return len(chunk.pieces) > 1 or sum(len(p.text) for p in chunk.pieces) >= 20
+
+
+def _chiama_provider_con_dimezzamento(
+    chunk, provider, dimezzamenti: int = 0, *,
+    on_waiting_retry=None, sleep_fn=None, clock_fn=None, jitter_fn=None,
+) -> tuple[ModuleDraft, list[dict]]:
+    """Chiamata al provider con coordinamento 429/Retry-After e dimezzamento adattivo (max 2)."""
+    def _chiama_singolo() -> tuple[ModuleDraft, list[dict]]:
         started = perf_counter()
         draft = ModuleDraft.model_validate(provider.module(chunk))
         return draft, [call_usage(provider, chunk.id, round((perf_counter() - started) * 1000, 3))]
+
+    try:
+        return _chiama_singolo()
     except BaseException as error:
-        if _e_errore_tpm_o_413(error):
-            if dimezzamenti < 2:
-                logger.info('Errore 413/TPM nel blocco %s: dimezzamento adattivo (livello %d)', chunk.id, dimezzamenti + 1)
-                chunk_a, chunk_b = dimezza_chunk(chunk)
-                if hasattr(provider, 'registra_figlio'):
-                    provider.registra_figlio(chunk_a)
-                    provider.registra_figlio(chunk_b)
-                draft_a, usage_a = _chiama_provider_con_dimezzamento(chunk_a, provider, dimezzamenti + 1)
-                draft_b, usage_b = _chiama_provider_con_dimezzamento(chunk_b, provider, dimezzamenti + 1)
-                unito = ModuleDraft(
-                    title=draft_a.title,
-                    objectives=list(dict.fromkeys(list(draft_a.objectives) + list(draft_b.objectives))),
-                    slides=list(draft_a.slides) + list(draft_b.slides),
-                    questions=list(draft_a.questions) + list(draft_b.questions)
-                )
-                return unito, usage_a + usage_b
+        if _e_errore_tpm_o_413(error) and dimezzamenti < 2 and _puo_dimezzare(chunk):
+            attendi_prima_di_dimezzare(
+                error, chunk_id=chunk.id, dimezzamento=dimezzamenti + 1,
+                on_waiting_retry=on_waiting_retry, sleep_fn=sleep_fn, clock_fn=clock_fn, jitter_fn=jitter_fn,
+            )
+            logger.info('Errore 413/TPM nel blocco %s: dimezzamento adattivo (livello %d)', chunk.id, dimezzamenti + 1)
+            chunk_a, chunk_b = dimezza_chunk(chunk)
+            if hasattr(provider, 'registra_figlio'):
+                provider.registra_figlio(chunk_a)
+                provider.registra_figlio(chunk_b)
+            kw = dict(on_waiting_retry=on_waiting_retry, sleep_fn=sleep_fn, clock_fn=clock_fn, jitter_fn=jitter_fn)
+            draft_a, usage_a = _chiama_provider_con_dimezzamento(chunk_a, provider, dimezzamenti + 1, **kw)
+            draft_b, usage_b = _chiama_provider_con_dimezzamento(chunk_b, provider, dimezzamenti + 1, **kw)
+            unito = ModuleDraft(
+                title=draft_a.title,
+                objectives=list(dict.fromkeys(list(draft_a.objectives) + list(draft_b.objectives))),
+                slides=list(draft_a.slides) + list(draft_b.slides),
+                questions=list(draft_a.questions) + list(draft_b.questions),
+            )
+            return unito, usage_a + usage_b
+        if is_rate_limit_error(error) and (on_waiting_retry is not None or sleep_fn is not None):
+            attendi_prima_di_dimezzare(
+                error, chunk_id=chunk.id, dimezzamento=dimezzamenti,
+                on_waiting_retry=on_waiting_retry, sleep_fn=sleep_fn, clock_fn=clock_fn, jitter_fn=jitter_fn,
+            )
+            return esegui_con_coordinamento_rate_limit(
+                _chiama_singolo, chunk_id=chunk.id,
+                on_waiting_retry=on_waiting_retry, sleep_fn=sleep_fn, clock_fn=clock_fn, jitter_fn=jitter_fn,
+            )
         raise
 
 
@@ -122,9 +146,9 @@ def _chunk_correttivo_schema(chunk: Chunk) -> Chunk:
 def _genera_blocco(i: int, chunk, provider, validator, questions_per_check: int | None = None,
                    passing_score_check: int | None = None, passing_score_gate: int | None = None,
                    fine_capitolo: bool = True, exam_mode: str = 'auto',
-                   max_attempts: int | None = None, verifica_lease=None) -> dict:
-    """Il blocco in posizione i: chiamata al fornitore (con un secondo tentativo per una bozza non
-    valida o per errore schema 400 mirato), regole di qualità, validatore incrociato."""
+                   max_attempts: int | None = None, verifica_lease=None,
+                   on_waiting_retry=None, sleep_fn=None, clock_fn=None, jitter_fn=None) -> dict:
+    """Genera il blocco i con retry correttivo 400, coordinamento 429, regole qualità e validatore."""
     draft, usage, domande = None, [], []
     schema_retried = False
     for attempt in range(2):
@@ -135,7 +159,10 @@ def _genera_blocco(i: int, chunk, provider, validator, questions_per_check: int 
             )
         target_chunk = _chunk_correttivo_schema(chunk) if schema_retried else chunk
         try:
-            draft, uso = _chiama_provider_con_dimezzamento(target_chunk, provider)
+            draft, uso = _chiama_provider_con_dimezzamento(
+                target_chunk, provider,
+                on_waiting_retry=on_waiting_retry, sleep_fn=sleep_fn, clock_fn=clock_fn, jitter_fn=jitter_fn,
+            )
             usage.extend(uso)
             break
         except GenerationError as error:
@@ -275,27 +302,8 @@ def _genera_blocco(i: int, chunk, provider, validator, questions_per_check: int 
                 scarti=scarti_blocco, usage=usage)
 
 
-def generate(extraction: dict, provider=None, *, title='Corso dal documento', max_chars=8000, max_chunks=None, acknowledge_warnings: bool = False, validator=None, ripresa=None, questions_per_check: int | None = None, passing_score_check: int | None = None, passing_score_gate: int | None = None, exam_mode: str = 'auto', max_attempts: int | None = None, annullamento=None, verifica_lease=None, on_progress=None):
-    """Draft generation. No partial course returned on any failed chunk.
-
-    `max_chars` / `max_chunks`: tetti opzionali. Predefiniti della versione di sviluppo (richiesta
-    del committente del 3 dicembre 2026): nessun tetto al numero di blocchi (`max_chunks=None`) né
-    di token per chiamata (GENERATION_MAX_TOKENS_PER_CALL=0); `max_chars=8000` resta la granularità
-    del blocco (circa un paragrafo) e il dimezzamento adattivo su 413/TPM resta la protezione.
-
-    `validator`: validatore AI incrociato facoltativo (generation/validazione.py). Se presente,
-    risponde alla cieca — una chiamata per blocco — a ogni domanda che ha superato le regole di
-    qualità; le domande su cui non concorda sono scartate con la regola validazione_incrociata.
-
-    `ripresa`: blocchi salvati facoltativi (ripresa_generazione.Ripresa). Un blocco con una voce
-    salvata valida non chiama il fornitore; ogni blocco generato è conservato prima del successivo.
-    Un GenerationError durante i blocchi porta in `ripresa` quanti blocchi sono salvati. Il corso
-    nasce comunque solo con tutti i blocchi: nessun corso parziale.
-
-    `annullamento`: funzione senza argomenti (generation/cancellazione.py) chiamata prima di ogni
-    blocco; se risponde vero la generazione si ferma con GenerationError('cancelled') e i blocchi
-    già conservati restano riutilizzabili.
-    """
+def generate(extraction: dict, provider=None, *, title='Corso dal documento', max_chars=8000, max_chunks=None, acknowledge_warnings: bool = False, validator=None, ripresa=None, questions_per_check: int | None = None, passing_score_check: int | None = None, passing_score_gate: int | None = None, exam_mode: str = 'auto', max_attempts: int | None = None, annullamento=None, verifica_lease=None, on_progress=None, on_waiting_retry=None, sleep_fn=None, clock_fn=None, jitter_fn=None):
+    """Generazione bozza a blocchi con ripresa, annullamento, lease e coordinamento 429."""
     if questions_per_check is not None and questions_per_check > 0:
         for label, score in (
             ('Test di controllo', passing_score_check),
@@ -351,7 +359,8 @@ def generate(extraction: dict, provider=None, *, title='Corso dal documento', ma
                 voce = _genera_blocco(i, chunk, provider, validator, questions_per_check=questions_per_check,
                                       passing_score_check=passing_score_check, passing_score_gate=passing_score_gate,
                                       fine_capitolo=fine_capitolo[i - 1], exam_mode=exam_mode, max_attempts=max_attempts,
-                                      verifica_lease=verifica_lease)
+                                      verifica_lease=verifica_lease, on_waiting_retry=on_waiting_retry,
+                                      sleep_fn=sleep_fn, clock_fn=clock_fn, jitter_fn=jitter_fn)
                 # Subito, prima del blocco successivo: il blocco pagato sopravvive anche a un processo morto.
                 if ripresa is not None:
                     ripresa.conserva(i, chunk, voce)

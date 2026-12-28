@@ -258,16 +258,22 @@ def crea_e_invia_invito_email(
                 invito_id = str(esistente["invito_id"])
                 dedup_key = str(esistente["email_dedup_key"] or f"invite:{invito_id}")
                 out_row = conn.execute(
-                    "SELECT stato FROM email_outbox WHERE dedup_key = ?",
+                    "SELECT stato, auto_dispatch FROM email_outbox WHERE dedup_key = ?",
                     (dedup_key,),
                 ).fetchone()
                 if out_row and out_row["stato"] == "sent":
-                    return {
-                        "invito_id": invito_id,
-                        "stato": "pending",
-                        "email_stato": "sent",
-                        "duplicato": True,
-                    }
+                    return {"invito_id": invito_id, "stato": "pending", "email_stato": "sent", "duplicato": True}
+                if out_row and out_row["stato"] in ("pending", "retry_wait") and int(out_row["auto_dispatch"] or 0) == 0:
+                    conn.execute(
+                        """
+                        UPDATE email_outbox
+                        SET auto_dispatch = 1, stato = 'pending', ultimo_errore = NULL, prossimo_tentativo_il = ?
+                        WHERE dedup_key = ? AND tipo_destinatario = 'invitee'
+                          AND stato IN ('pending', 'retry_wait') AND auto_dispatch = 0
+                          AND (locked_until IS NULL OR locked_until <= ?)
+                        """,
+                        (now_iso, dedup_key, now_iso),
+                    )
             else:
                 token, token_hash = genera_token_invito()
                 invito_id = f"inv_{uuid4().hex[:20]}"
@@ -297,8 +303,8 @@ def crea_e_invia_invito_email(
     finally:
         conn.close()
 
-    # Dispatch tramite outbox/provider reale (mai falso 'sent'!)
-    processa_outbox_email(db_target, provider=email_provider, now_utc=now_dt)
+    # Dispatch mirato solo al nuovo invito: non reinvia mai vecchi pending della coda storica noop!
+    processa_outbox_email(db_target, provider=email_provider, only_dedup_key=dedup_key, now_utc=now_dt)
 
     conn2 = _apri_e_assicura(db_target)
     try:
@@ -309,26 +315,17 @@ def crea_e_invia_invito_email(
         stato_email = str(out_after["stato"]) if out_after else "pending"
         err_msg = str(out_after["ultimo_errore"] or "") if out_after else ""
         with db_transaction(conn2):
-            conn2.execute(
-                "UPDATE inviti SET email_stato = ? WHERE invito_id = ?",
-                (stato_email, invito_id),
-            )
+            conn2.execute("UPDATE inviti SET email_stato = ? WHERE invito_id = ?", (stato_email, invito_id))
     finally:
         conn2.close()
 
     if stato_email == "sent":
         return {"invito_id": invito_id, "stato": "pending", "email_stato": "sent", "duplicato": False}
-    if "EMAIL_PROVIDER_NOT_CONFIGURED" in err_msg:
-        raise InviteError(
-            "EMAIL_PROVIDER_NOT_CONFIGURED",
-            "L'invio email non è attualmente attivo sul server. Puoi usare WhatsApp oppure riprovare più tardi.",
-            503,
-        )
-    raise InviteError(
-        "EMAIL_DELIVERY_FAILED",
-        "Non è stato possibile consegnare l'email di invito in questo momento. Riprova più tardi.",
-        502,
-    )
+    if "EMAIL_PROVIDER_NOT_CONFIGURED" in err_msg or "EMAIL_CONFIG_INCOMPLETE" in err_msg:
+        raise InviteError("EMAIL_PROVIDER_NOT_CONFIGURED", "L'invio email non è attualmente attivo sul server. Puoi usare WhatsApp oppure riprovare più tardi.", 503)
+    if stato_email == "retry_wait":
+        raise InviteError("EMAIL_DELIVERY_TEMPORARY_ERROR", "Il servizio email è temporaneamente non disponibile. Riprova tra qualche minuto oppure usa WhatsApp.", 502)
+    raise InviteError("EMAIL_DELIVERY_FAILED", "Non è stato possibile consegnare l'email di invito a questo indirizzo. Controlla l'indirizzo oppure usa WhatsApp.", 502)
 
 
 def aggancia_invito_al_signup(

@@ -21,7 +21,9 @@ from .routes_account import public_router as public_account_router, router as ac
 from .account.routes_referral import router as referral_router
 from .account.routes_duelli import public_router as public_duelli_router, router as duelli_router
 from .account.routes_commerciale import public_router as public_billing_router, router as commerciale_router
+from .account.admin_courses_diag import router as admin_courses_diag_router
 from .account.admin_dashboard import router as admin_dashboard_router
+from .account.admin_email_status import router as admin_email_status_router
 from .account.admin_storage_legacy import router as admin_storage_legacy_router
 from .storage import Store
 from .voice_recall_routes import router as voice_recall_router
@@ -108,6 +110,8 @@ def create_app(storage_dir=None):
     app.include_router(duelli_router, dependencies=auth_deps)
     app.include_router(commerciale_router, dependencies=auth_deps)
     app.include_router(admin_dashboard_router, dependencies=auth_deps)
+    app.include_router(admin_courses_diag_router, dependencies=auth_deps)
+    app.include_router(admin_email_status_router, dependencies=auth_deps)
     app.include_router(admin_storage_legacy_router, dependencies=auth_deps)
     return app
 

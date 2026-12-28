@@ -20,6 +20,7 @@ import {
 } from '../../api/admin';
 import { AdminUserManagementSection } from './AdminUserManagementSection';
 import { AdminUsersTable } from './AdminUsersTable';
+import { AdminEmailStatusPanel } from './AdminEmailStatusPanel';
 import { AdminStorageLegacyPanel } from './AdminStorageLegacyPanel';
 
 function dataLeggibile(value: unknown): string {
@@ -130,6 +131,7 @@ export function AdminDashboard() {
             users={dashboard?.users ?? []}
             onSelectUser={(user) => void apriUtente(user)}
           />
+          <AdminEmailStatusPanel />
           <AdminStorageLegacyPanel />
         </>
       )}

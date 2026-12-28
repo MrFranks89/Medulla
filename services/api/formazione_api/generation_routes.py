@@ -11,6 +11,13 @@ from .account.spesa_scope import scope_spesa
 from .esclusione_pagine import EsclusioneNonValida, applica_esclusione, non_lette_rimaste, registra_esclusione
 
 from .generation import GenerationError, config_status
+from .generation.index_recovery import (
+    IndexWritePendingError,
+    carica_indice_pendente,
+    pulisci_indice_pendente,
+    salva_bozza_e_indicizza,
+)
+from .generation.rate_limit_coord import USER_FRIENDLY_429_MESSAGE
 from .generation.soglia import errore_soglia_minima
 from .generation.cancellazione import chiave as chiave_annullamento, chiedi, chiesto, pulisci
 from .generation.chunks import plan_chunks
@@ -100,10 +107,7 @@ def _generation_http_error(error: GenerationError, *, is_admin: bool = True) -> 
             or (error.causa or {}).get('tipo') == 'rate_limit'
         )
         if e_rate_limit:
-            messaggio = (
-                'Servizio di generazione temporaneamente occupato. '
-                'I blocchi completati sono salvati: riprova tra poco.'
-            )
+            messaggio = USER_FRIENDLY_429_MESSAGE
         elif error.code.startswith('provider_'):
             messaggio = (
                 'Errore temporaneo del servizio di generazione. '
@@ -207,10 +211,34 @@ def generate_course(identifier: str, body: GenerationRequest, request: Request):
         valida_pagine_piano(utente_obj, totale_pagine=doc_total_pages, pagine_selezionate=conteggio_eff)
     except PlanPageLimitExceeded as page_err:
         raise HTTPException(403, detail=page_err.to_payload()) from page_err
-    draft_id = store.new_id()
-    scope = scope_spesa(utente_obj)
     base_dir = getattr(store, 'base_root', None)
     user_id = getattr(utente_obj, 'user_id', None) or 'local'
+    piano = getattr(utente_obj, 'piano', None)
+    # Bloccante D: se esiste una bozza già generata in attesa di sola indicizzazione DB,
+    # completa l'indicizzazione idempotente senza nuove chiamate AI né duplicati.
+    if body.restart:
+        pulisci_indice_pendente(store, identifier)
+    elif pending_idx := carica_indice_pendente(store, identifier):
+        try:
+            recovered = salva_bozza_e_indicizza(
+                store=store,
+                base_dir=base_dir,
+                user_id=user_id,
+                extraction_id=identifier,
+                draft_id=pending_idx['draftId'],
+                saved_draft=pending_idx['draft'],
+                piano=piano,
+                restart=pending_idx['restart'],
+                restart_consumed=pending_idx['restartConsumed'],
+                save_draft_file=False,
+            )
+        except IndexWritePendingError as idx_err:
+            raise HTTPException(503, idx_err.to_http_detail()) from idx_err
+        if not is_admin_utente(utente_obj):
+            recovered = {k: v for k, v in recovered.items() if k != 'usage'}
+        return recovered
+    draft_id = store.new_id()
+    scope = scope_spesa(utente_obj)
     # Annullamento cooperativo (generation/cancellazione.py): a inizio corsa nessun residuo.
     key_annullo = chiave_annullamento(user_id, identifier, 'corso')
     pulisci(key_annullo)
@@ -250,22 +278,19 @@ def generate_course(identifier: str, body: GenerationRequest, request: Request):
         raise _generation_http_error(error, is_admin=is_admin_utente(utente_obj)) from error
     result = {'id': draft_id, 'status': 'draft', 'revision': 1, **registra_esclusione(result, body.excludePages)}
     result['status'] = 'draft'
-    store.save(draft_id, 'draft.json', result)
     try:
-        if body.restart:
-            consuma_rigenerazione(base_dir, user_id, identifier)
-        piano = getattr(utente_obj, 'piano', None)
-        salva_corso_utente(base_dir, user_id, draft_id, piano, tipo='corso')
-        salva_corso_utente(base_dir, user_id, identifier, piano, tipo='estrazione')
-    except Exception:
-        account_logger.exception(
-            "generate_course: errore registrazione metadati corso (user_id=%s, draft_id=%s, extraction_id=%s)",
-            user_id,
-            draft_id,
-            identifier,
+        salva_bozza_e_indicizza(
+            store=store,
+            base_dir=base_dir,
+            user_id=user_id,
+            extraction_id=identifier,
+            draft_id=draft_id,
+            saved_draft=result,
+            piano=piano,
+            restart=body.restart,
         )
-    # Solo a bozza salvata: se il salvataggio fallisse, i blocchi resterebbero riusabili.
-    cancella_ripresa(store.root, identifier, store=store)
+    except IndexWritePendingError as idx_err:
+        raise HTTPException(503, idx_err.to_http_detail()) from idx_err
     if not is_admin_utente(utente_obj):
         result = {k: v for k, v in result.items() if k != 'usage'}
     return result

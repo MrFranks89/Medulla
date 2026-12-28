@@ -212,6 +212,30 @@ export interface StorageLegacyInventoryReport {
   migration_executed: boolean;
 }
 
+export interface AdminEmailStatus {
+  provider: string;
+  config_complete: boolean;
+  connectivity_verified?: boolean;
+  operational: boolean;
+  missing_env_vars: string[];
+  last_error: string | null;
+  outbox_counts: {
+    pending: number;
+    retry_wait: number;
+    failed: number;
+    sent: number;
+  };
+  historical_blocked_count?: number;
+  historical_queue_auto_resend: boolean;
+}
+
+export function getAdminEmailStatus(): Promise<AdminEmailStatus> {
+  return readAdmin<AdminEmailStatus>(
+    '/admin/email-status',
+    'Impossibile verificare lo stato operativo del servizio email.',
+  );
+}
+
 export function getStorageLegacyConfigCheck(): Promise<StorageLegacyConfigCheck> {
   return readAdmin<StorageLegacyConfigCheck>(
     '/admin/storage-legacy/config-check',

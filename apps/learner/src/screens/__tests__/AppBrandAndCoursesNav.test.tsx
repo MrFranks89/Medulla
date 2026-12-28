@@ -22,7 +22,7 @@ const mockGetToken = getAuthToken as jest.MockedFunction<typeof getAuthToken>;
 const mockLeggiImpostazioni = leggiImpostazioni as jest.MockedFunction<typeof leggiImpostazioni>;
 const mockOnAuthLogout = onAuthLogout as jest.MockedFunction<typeof onAuthLogout>;
 
-describe('Rebrand Medulla e posizione pillola «I tuoi corsi» (Ordine 19)', () => {
+describe('Brand Medulla, Indice operativo e navigazione compatta (Ordine 2026-12-28)', () => {
   const originalFetch = global.fetch;
 
   beforeEach(() => {
@@ -46,7 +46,7 @@ describe('Rebrand Medulla e posizione pillola «I tuoi corsi» (Ordine 19)', () 
     global.fetch = originalFetch;
   });
 
-  it('mostra il brand Medulla, mantiene il sottotitolo e posiziona «I tuoi corsi» tra «Prova il corso» e «Importa corso JSON»', async () => {
+  it('mostra Indice operativo, Medulla nero pieno, slogan senza aziendale e barra compatta', async () => {
     let tree!: ReactTestRenderer.ReactTestRenderer;
     await act(async () => {
       tree = ReactTestRenderer.create(<App />);
@@ -56,10 +56,11 @@ describe('Rebrand Medulla e posizione pillola «I tuoi corsi» (Ordine 19)', () 
       .findAllByType(Text)
       .map((t) => [t.props.children].flat().join(''))
       .join(' ');
+    expect(texts).toContain('Indice');
     expect(texts).toContain('Medulla');
-    expect(texts).toContain('Il sapere aziendale, un passo alla volta.');
+    expect(texts).toContain('Il sapere, un passo alla volta.');
+    expect(texts).not.toContain('Il sapere aziendale');
     expect(texts).not.toContain('Studio Formazione');
-    expect(texts).not.toContain('studio / formazione');
 
     const navLabels = tree.root
       .findAll(
@@ -68,15 +69,23 @@ describe('Rebrand Medulla e posizione pillola «I tuoi corsi» (Ordine 19)', () 
           typeof node.props?.accessibilityLabel === 'string',
       )
       .map((p) => p.props.accessibilityLabel as string);
-    // Dedup eventuali nodi wrapper/host con lo stesso accessibilityLabel consecutivi
     const uniqueOrdered = navLabels.filter((l, i) => i === 0 || l !== navLabels[i - 1]);
 
-    const idxProva = uniqueOrdered.indexOf('Prova il corso');
+    expect(uniqueOrdered).toContain('Indice');
+    expect(uniqueOrdered).toContain('Profilo & Rete');
+    expect(uniqueOrdered).toContain('Impostazioni');
+    expect(uniqueOrdered.some((l) => l.startsWith('Tema:'))).toBe(true);
+
+    const idxMateriali = uniqueOrdered.indexOf('Materiali');
     const idxCorsi = uniqueOrdered.indexOf('I tuoi corsi');
+    const idxGiochi = uniqueOrdered.indexOf('Giochi');
+    const idxProva = uniqueOrdered.indexOf('Prova il corso');
     const idxImporta = uniqueOrdered.indexOf('Importa corso JSON');
 
-    expect(idxProva).toBeGreaterThanOrEqual(0);
-    expect(idxCorsi).toBe(idxProva + 1);
-    expect(idxImporta).toBe(idxCorsi + 1);
+    expect(idxMateriali).toBeGreaterThanOrEqual(0);
+    expect(idxCorsi).toBe(idxMateriali + 1);
+    expect(idxGiochi).toBe(idxCorsi + 1);
+    expect(idxProva).toBeGreaterThan(idxGiochi);
+    expect(idxImporta).toBe(idxProva + 1);
   });
 });

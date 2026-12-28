@@ -13,6 +13,8 @@ from .migrazioni_011 import POSTGRES_MIGRAZIONE_011
 from .migrazioni_012 import POSTGRES_MIGRAZIONE_012
 from .migrazioni_013 import POSTGRES_MIGRAZIONE_013
 from .migrazioni_014 import POSTGRES_MIGRAZIONE_014
+from .migrazioni_015 import POSTGRES_MIGRAZIONE_015
+from .migrazioni_016 import POSTGRES_MIGRAZIONE_016
 
 POSTGRES_MIGRAZIONE_001: list[str] = [
     """
@@ -173,6 +175,8 @@ POSTGRES_MIGRAZIONI: list[tuple[int, str, list[str]]] = [
     (12, "012_inviti_referral_e_outbox_invitee", POSTGRES_MIGRAZIONE_012),
     (13, "013_ruoli_admin_audit_e_eliminazioni", POSTGRES_MIGRAZIONE_013),
     (14, "014_eliminazioni_metadati_storici", POSTGRES_MIGRAZIONE_014),
+    (15, "015_draft_jobs_waiting_retry_e_kind", POSTGRES_MIGRAZIONE_015),
+    (16, "016_email_outbox_auto_dispatch", POSTGRES_MIGRAZIONE_016),
 ]
 
 

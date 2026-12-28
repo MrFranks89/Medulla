@@ -102,7 +102,7 @@ def valuta_mappa(extraction: dict, provider, store, escluse=(), scope: str = 'lo
     except GenerationError as error:
         raise SpesaRifiuto(error.code, str(error)) from error
 
-    cache = leggi_cache(store.root, extraction.get('id', ''))
+    cache = leggi_cache(store.root, extraction.get('id', ''), store=store)
     chunks_da_generare = []
     for c in chunks:
         imp = impronta_chunk(fornitore, modello, c)
@@ -154,7 +154,20 @@ def valuta_mappa(extraction: dict, provider, store, escluse=(), scope: str = 'lo
     }
 
 
-def genera_mappa_con_tetto(extraction: dict, provider, store, corsa_id: str, escluse=(), scope: str = 'local', annullamento=None) -> dict:
+def genera_mappa_con_tetto(
+    extraction: dict,
+    provider,
+    store,
+    corsa_id: str,
+    escluse=(),
+    scope: str = 'local',
+    annullamento=None,
+    on_progress=None,
+    on_waiting_retry=None,
+    sleep_fn=None,
+    clock_fn=None,
+    jitter_fn=None,
+) -> dict:
     """Generazione della mappa concettuale con preventivo, limiti e registro."""
     stima = valuta_mappa(extraction, provider, store, escluse=escluse, scope=scope)
     decidi(stima, store, scope=scope)
@@ -204,11 +217,15 @@ def genera_mappa_con_tetto(extraction: dict, provider, store, corsa_id: str, esc
 
         def chiama_fusione(payload: str):
             nonlocal merge_idx
-            merge_idx += 1
-            chunk_syn = SimpleNamespace(id=f'merge-{merge_idx}', byte_materiale=12800)
+            next_idx = merge_idx + 1
+            chunk_syn = SimpleNamespace(id=f'merge-{next_idx}', byte_materiale=12800)
             prima = len(corsa['chiamate'])
             try:
-                return sorvegliato._sorvegliato(chunk_syn, lambda: provider_reale.concept_merge(payload), voce=dict(ruolo='fusione'))
+                res = sorvegliato._sorvegliato(
+                    chunk_syn, lambda: provider_reale.concept_merge(payload), voce=dict(ruolo='fusione')
+                )
+                merge_idx = next_idx
+                return res
             finally:
                 sorvegliato._regola(chunk_syn, prima)
 
@@ -222,7 +239,13 @@ def genera_mappa_con_tetto(extraction: dict, provider, store, corsa_id: str, esc
                 impronta_comune=stima['impronta'],
                 store_root=store.root,
                 extraction_id=extraction.get('id', ''),
+                store=store,
                 annullamento=annullamento,
+                on_progress=on_progress,
+                on_waiting_retry=on_waiting_retry,
+                sleep_fn=sleep_fn,
+                clock_fn=clock_fn,
+                jitter_fn=jitter_fn,
             )
             corsa['esito'] = 'completata'
         except GenerationError as error:

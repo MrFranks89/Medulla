@@ -210,6 +210,10 @@ async function mockApi(
       });
       return;
     }
+    if (pathname === '/settings') {
+      await fulfillJson(route, { configured: true, activeProvider: 'groq', activeModel: 'openai/gpt-oss-20b', providers: [] });
+      return;
+    }
     if (pathname === '/generation/config') {
       await fulfillJson(
         route,

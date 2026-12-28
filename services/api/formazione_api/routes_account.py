@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from .account.auth import utente_corrente
 from .account.config import get_supabase_url, is_auth_required
-from .account.corsi import elenco_corsi_utente, elimina_corso_utente
+from .account.corsi import CoursesStorageError, elenco_corsi_utente, elimina_corso_utente
 from .account.db import resolve_db_path
 from .account.materiali import MAX_PAGE_LIMIT, elenca_materiali_paginati
 from .account.modelli import PatchMeRichiesta, Utente, UtenteVista
@@ -191,7 +191,13 @@ def get_account_courses(
     db_path = resolve_db_path(base_dir)
     user_id = utente.user_id if is_auth_required() else "local"
     user_store = get_user_store(request, utente) if store is not None else None
-    return {"courses": elenco_corsi_utente(db_path, user_id, store=user_store)}
+    try:
+        return {"courses": elenco_corsi_utente(db_path, user_id, store=user_store)}
+    except CoursesStorageError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": exc.code, "message": str(exc)},
+        ) from exc
 
 
 @router.delete("/account/courses/{extraction_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -20,6 +20,8 @@ _PROTETTI_SUFFISSI = (
     ".course.json",
     ".ripresa-generazione.json",
     ".concept-tree.json",
+    ".concept-cache.json",
+    ".pending-index.json",
 )
 
 
@@ -43,7 +45,7 @@ def _risorse_in_uso_da_db(base_root: Path) -> set[str]:
             pass
         try:
             for row in conn.execute(
-                "SELECT extraction_id FROM draft_jobs WHERE stato IN ('queued', 'running')"
+                "SELECT extraction_id FROM draft_jobs WHERE stato IN ('queued', 'running', 'waiting_retry')"
             ).fetchall():
                 if row["extraction_id"]:
                     attivi.add(str(row["extraction_id"]))

@@ -121,6 +121,128 @@ export async function generateDraft(
   // Generazione: la bozza appena scritta dalla pipeline deve rispettare anche le regole di qualità.
   return { ...result, course: CourseSchema.parse(result.course) };
 }
+
+export type GenerationJobStatus = {
+  jobId: string;
+  jobKind?: 'course' | 'concept_tree';
+  extractionId: string;
+  status: 'queued' | 'running' | 'waiting_retry' | 'completed' | 'failed' | 'cancelled';
+  progress: { completed: number; total: number };
+  savedChunks: number;
+  draftId?: string | null;
+  retryAfterSeconds?: number;
+  resumeAt?: string;
+  error?: { code: string; message: string };
+  draft?: Draft;
+  conceptTree?: ConceptTree;
+};
+
+export async function startGenerationJob(
+  id: string,
+  title: string,
+  acknowledgeWarnings: boolean,
+  escluse: number[] = [],
+  ricomincia = false,
+  questionsPerCheck = 2,
+  passingScoreCheck?: number,
+  passingScoreGate?: number | null,
+  examMode?: 'auto' | 'practice' | 'gate',
+  maxAttempts?: number | null,
+): Promise<GenerationJobStatus> {
+  const response = await authedFetch(`/extractions/${id}/generate-jobs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(
+      corpoGenerazione(
+        title,
+        acknowledgeWarnings,
+        escluse,
+        ricomincia,
+        questionsPerCheck,
+        passingScoreCheck,
+        passingScoreGate,
+        examMode,
+        maxAttempts,
+      ),
+    ),
+  });
+  const result = await response.json();
+  if (!response.ok) {
+    throw new ErroreGenerazione(
+      apiErrorMessage(result, 'Avvio generazione non riuscito.'),
+      blocchiSalvati(result),
+      apiErrorCode(result),
+      attesaRipresa(result),
+    );
+  }
+  return result as GenerationJobStatus;
+}
+
+export async function getGenerationJob(jobId: string): Promise<GenerationJobStatus> {
+  const response = await authedFetch(`/generation/jobs/${jobId}`);
+  const result = await response.json();
+  if (!response.ok) {
+    throw new Error(apiErrorMessage(result, 'Stato generazione non disponibile.'));
+  }
+  const parsed = result as GenerationJobStatus & { conceptTree?: RawConceptTree };
+  if (parsed.draft?.course) {
+    parsed.draft = { ...parsed.draft, course: CourseSchema.parse(parsed.draft.course) };
+  }
+  if (parsed.conceptTree) {
+    parsed.conceptTree = normalizeConceptTree(parsed.conceptTree, parsed.extractionId);
+  }
+  return parsed as GenerationJobStatus;
+}
+
+export async function startConceptTreeJob(
+  extractionId: string,
+  excludePages: number[] = [],
+): Promise<GenerationJobStatus> {
+  let response: Response;
+  try {
+    response = await authedFetch(`/extractions/${extractionId}/concept-tree-jobs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ excludePages }),
+    });
+  } catch {
+    throw new Error(
+      `Server non raggiungibile (${apiUrl}). Avvia l’API o configura EXPO_PUBLIC_API_URL.`,
+    );
+  }
+  const result = await response.json();
+  if (!response.ok) {
+    throw new ErroreGenerazione(
+      apiErrorMessage(result, 'Generazione della mappa concettuale non riuscita.'),
+      blocchiSalvati(result),
+      apiErrorCode(result),
+      attesaRipresa(result),
+    );
+  }
+  return result as GenerationJobStatus;
+}
+
+export async function getActiveGenerationJob(
+  extractionId: string,
+  jobKind: 'course' | 'concept_tree' = 'course',
+): Promise<GenerationJobStatus | null> {
+  try {
+    const response = await authedFetch(`/extractions/${extractionId}/active-job?jobKind=${jobKind}`);
+    if (!response.ok) return null;
+    const data = await response.json();
+    return data?.active && data?.job ? (data.job as GenerationJobStatus) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function cancelGenerationJob(jobId: string): Promise<void> {
+  try {
+    await authedFetch(`/generation/jobs/${jobId}/cancel`, { method: 'POST' });
+  } catch {
+    // Meglio sforzo: l'interruzione locale libera comunque la UI.
+  }
+}
 export async function draftRequest(path: string, method = 'GET', body?: unknown): Promise<Draft> {
   const response = await authedFetch(path, {
     method,
@@ -181,30 +303,7 @@ export async function cancelConceptTree(id: string): Promise<void> {
   }
 }
 
-export async function fetchConceptTree(
-  extractionId: string,
-  excludePages: number[] = [],
-  signal?: AbortSignal,
-): Promise<ConceptTree> {
-  let response: Response;
-  try {
-    response = await authedFetch(`/extractions/${extractionId}/concept-tree`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ excludePages }),
-      signal,
-    });
-  } catch (e) {
-    if (signal?.aborted) throw e;
-    throw new Error(
-      `Server non raggiungibile (${apiUrl}). Avvia l’API o configura EXPO_PUBLIC_API_URL.`,
-    );
-  }
-  const result = await response.json();
-  if (!response.ok) {
-    throw new Error(apiErrorMessage(result, 'Generazione della mappa concettuale non riuscita.'));
-  }
-  const raw = result as RawConceptTree;
+function normalizeConceptTree(raw: RawConceptTree, extractionId: string): ConceptTree {
   return {
     schemaVersion: 1,
     id: raw.id || `tree-${extractionId}`,
@@ -229,4 +328,30 @@ export async function fetchConceptTree(
       })),
     })),
   };
+}
+
+export async function fetchConceptTree(
+  extractionId: string,
+  excludePages: number[] = [],
+  signal?: AbortSignal,
+): Promise<ConceptTree> {
+  let response: Response;
+  try {
+    response = await authedFetch(`/extractions/${extractionId}/concept-tree`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ excludePages }),
+      signal,
+    });
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    throw new Error(
+      `Server non raggiungibile (${apiUrl}). Avvia l’API o configura EXPO_PUBLIC_API_URL.`,
+    );
+  }
+  const result = await response.json();
+  if (!response.ok) {
+    throw new Error(apiErrorMessage(result, 'Generazione della mappa concettuale non riuscita.'));
+  }
+  return normalizeConceptTree(result as RawConceptTree, extractionId);
 }

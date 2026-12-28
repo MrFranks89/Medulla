@@ -31,6 +31,7 @@ def claim_outbox_batch(
     worker_id: str,
     lease_seconds: int = 60,
     max_batch: int = 10,
+    only_dedup_key: str | None = None,
     now_utc: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """Preleva atomicamente fino a `max_batch` email proteggendole con lease `locked_by`/`locked_until`."""
@@ -41,22 +42,37 @@ def claim_outbox_batch(
     conn = open_db(resolve_db_path(db_target))
     try:
         try:
-            conn.execute("SELECT locked_by FROM email_outbox LIMIT 1").fetchone()
+            conn.execute("SELECT locked_by, auto_dispatch FROM email_outbox LIMIT 1").fetchone()
         except DB_OPERATIONAL_ERRORS:
             applica_migrazioni(conn)
 
         with db_transaction(conn):
-            rows = conn.execute(
-                """
-                SELECT * FROM email_outbox
-                WHERE stato IN ('pending', 'retry_wait')
-                  AND (prossimo_tentativo_il IS NULL OR prossimo_tentativo_il <= ?)
-                  AND (locked_until IS NULL OR locked_until <= ?)
-                ORDER BY id ASC
-                LIMIT ?
-                """,
-                (now_iso, now_iso, max_batch),
-            ).fetchall()
+            if only_dedup_key:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM email_outbox
+                    WHERE dedup_key = ?
+                      AND auto_dispatch = 1
+                      AND stato IN ('pending', 'retry_wait')
+                      AND (prossimo_tentativo_il IS NULL OR prossimo_tentativo_il <= ?)
+                      AND (locked_until IS NULL OR locked_until <= ?)
+                    LIMIT 1
+                    """,
+                    (only_dedup_key, now_iso, now_iso),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM email_outbox
+                    WHERE auto_dispatch = 1
+                      AND stato IN ('pending', 'retry_wait')
+                      AND (prossimo_tentativo_il IS NULL OR prossimo_tentativo_il <= ?)
+                      AND (locked_until IS NULL OR locked_until <= ?)
+                    ORDER BY id ASC
+                    LIMIT ?
+                    """,
+                    (now_iso, now_iso, max_batch),
+                ).fetchall()
             claimed: list[dict[str, Any]] = []
             for r in rows:
                 item = dict(r)
@@ -65,6 +81,7 @@ def claim_outbox_batch(
                     UPDATE email_outbox
                     SET locked_by = ?, locked_until = ?
                     WHERE id = ?
+                      AND auto_dispatch = 1
                       AND stato IN ('pending', 'retry_wait')
                       AND (locked_until IS NULL OR locked_until <= ?)
                     """,
@@ -79,20 +96,38 @@ def claim_outbox_batch(
         conn.close()
 
 
-def _annota_pending_non_inviabili(db_target: Path | str | None, messaggio: str) -> int:
-    """Annota le email pendenti con errore diagnostico visibile ad admin senza mai marcarle 'sent'."""
+def _annota_pending_non_inviabili(
+    db_target: Path | str | None,
+    messaggio: str,
+    *,
+    only_dedup_key: str | None = None,
+) -> int:
+    """Annota le email pendenti non inviabili; blocca auto_dispatch=0 sugli inviti ('invitee')."""
     conn = open_db(resolve_db_path(db_target))
     try:
         try:
             with db_transaction(conn):
-                cur = conn.execute(
-                    """
-                    UPDATE email_outbox
-                    SET ultimo_errore = ?
-                    WHERE stato = 'pending' AND (ultimo_errore IS NULL OR ultimo_errore = '')
-                    """,
-                    (messaggio[:300],),
-                )
+                if only_dedup_key:
+                    cur = conn.execute(
+                        """
+                        UPDATE email_outbox
+                        SET ultimo_errore = ?,
+                            auto_dispatch = CASE WHEN tipo_destinatario = 'invitee' THEN 0 ELSE auto_dispatch END
+                        WHERE dedup_key = ? AND stato IN ('pending', 'retry_wait')
+                        """,
+                        (messaggio[:300], only_dedup_key),
+                    )
+                else:
+                    cur = conn.execute(
+                        """
+                        UPDATE email_outbox
+                        SET ultimo_errore = COALESCE(NULLIF(ultimo_errore, ''), ?),
+                            auto_dispatch = CASE WHEN tipo_destinatario = 'invitee' THEN 0 ELSE auto_dispatch END
+                        WHERE stato IN ('pending', 'retry_wait')
+                          AND (ultimo_errore IS NULL OR ultimo_errore = '' OR tipo_destinatario = 'invitee')
+                        """,
+                        (messaggio[:300],),
+                    )
                 return int(cur.rowcount or 0)
         except DB_OPERATIONAL_ERRORS:
             applica_migrazioni(conn)
@@ -108,6 +143,7 @@ def process_outbox_worker_tick(
     provider: EmailProvider | None = None,
     lease_seconds: int = 60,
     max_batch: int = 10,
+    only_dedup_key: str | None = None,
     now_utc: datetime | None = None,
 ) -> dict[str, int]:
     """Esegue un ciclo di invio atomico: 2 worker concorrenti non inviano mai la stessa email."""
@@ -118,15 +154,15 @@ def process_outbox_worker_tick(
         try:
             prov = create_email_provider()
         except (PermanentEmailError, ValueError) as exc:
-            err_safe = sanifica_errore_email(exc)
+            err_safe = f"EMAIL_CONFIG_INCOMPLETE: {sanifica_errore_email(exc)}"
             logger.warning("email_outbox_worker: provider email non valido o incompleto: %s", err_safe)
-            _annota_pending_non_inviabili(db_target, err_safe)
+            _annota_pending_non_inviabili(db_target, err_safe, only_dedup_key=only_dedup_key)
             return {"claimed": 0, "sent": 0, "retry_wait": 0, "failed": 0}
 
     if isinstance(prov, NoopEmailProvider):
         msg = "EMAIL_PROVIDER_NOT_CONFIGURED: invio disabilitato (EMAIL_PROVIDER=noop)."
         logger.info("email_outbox_worker: skip dispatch (EMAIL_PROVIDER=noop; messaggi lasciati pending).")
-        _annota_pending_non_inviabili(db_target, msg)
+        _annota_pending_non_inviabili(db_target, msg, only_dedup_key=only_dedup_key)
         return {"claimed": 0, "sent": 0, "retry_wait": 0, "failed": 0}
 
     now = _utc(now_utc)
@@ -137,6 +173,7 @@ def process_outbox_worker_tick(
         worker_id=wid,
         lease_seconds=lease_seconds,
         max_batch=max_batch,
+        only_dedup_key=only_dedup_key,
         now_utc=now,
     )
     sent_count = 0
@@ -176,7 +213,7 @@ def process_outbox_worker_tick(
                     conn.execute(
                         """
                         UPDATE email_outbox
-                        SET stato = 'pending', ultimo_errore = ?,
+                        SET stato = 'pending', auto_dispatch = 0, ultimo_errore = ?,
                             locked_by = NULL, locked_until = NULL
                         WHERE id = ? AND locked_by = ?
                         """,

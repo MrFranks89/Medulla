@@ -59,12 +59,13 @@ export function Guscio({
           paddingHorizontal: orizzontale,
           paddingVertical: 10,
           gap: 10,
+          zIndex: 100,
         }}
       >
         {testata}
       </View>
       <KeyboardAvoidingView
-        style={{ flex: 1 }}
+        style={{ flex: 1, zIndex: 1 }}
         behavior={comportamentoTastiera(Platform.OS)}
         keyboardVerticalOffset={offsetTastiera(Platform.OS, insets.top, altezzaTestata)}
       >

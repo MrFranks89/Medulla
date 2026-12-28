@@ -11,7 +11,7 @@ import { Avviso } from './components/lettore';
 import { TemaIniziale } from './components/TemaIniziale';
 import { Guscio, Pannello } from './components/Guscio';
 import { CampoTesto } from './components/CampoTesto';
-import { TestataNav } from './components/TestataNav';
+import { TestataNav, type AccountHeaderIdentity } from './components/TestataNav';
 import { useIndietro } from './components/useIndietro';
 import { ImportScreen } from './screens/ImportScreen';
 import { CourseScreen } from './screens/CourseScreen';
@@ -26,8 +26,8 @@ import { navigate, initialNavigation } from './state/navigation';
 import { corsoImportato } from './state/lettura';
 import { recoverDraft as fetchDraft } from './api/generation';
 import { apiUrl } from './api/documents';
-import { getAuthToken } from './api/account';
-import { notifyAccountDataChanged } from './state/accountEvents';
+import { getAuthToken, getMe } from './api/account';
+import { notifyAccountDataChanged, subscribeAccountDataChanged } from './state/accountEvents';
 import { captureInviteParamsFromLocation } from './state/inviteParams';
 import { useStartupAuth } from './state/useStartupAuth';
 import { AuthConfigProvider } from './state/AuthConfigContext';
@@ -62,7 +62,8 @@ export function Shell() {
     [draftId, setDraftId] = useState(''),
     [loading, setLoading] = useState(false),
     [primoAvvio, setPrimoAvvio] = useState(false),
-    [sessionEpoch, setSessionEpoch] = useState(0);
+    [sessionEpoch, setSessionEpoch] = useState(0),
+    [accountIdentity, setAccountIdentity] = useState<AccountHeaderIdentity | null>(null);
   const {
     authChecked,
     authSlow,
@@ -90,9 +91,46 @@ export function Shell() {
       setDraftId('');
       setLoading(false);
       setPrimoAvvio(false);
+      setAccountIdentity(null);
       setSessionEpoch((n) => n + 1);
     }
   }, [token]);
+  // Identità account autenticato nella testata: mai mostrata prima dell'auth,
+  // aggiornata subito al cambio sessione o modifica profilo.
+  useEffect(() => {
+    if (!authChecked || authError || recoveryPending || (authRequired && !token)) {
+      setAccountIdentity(null);
+      return;
+    }
+    let vivo = true;
+    const caricaIdentita = () => {
+      if (authRequired && !token) {
+        if (vivo) setAccountIdentity(null);
+        return;
+      }
+      getMe()
+        .then((me) => {
+          if (!vivo) return;
+          if (me && typeof me.email === 'string' && me.email.trim()) {
+            setAccountIdentity({
+              email: me.email.trim(),
+              displayName: me.nome_visualizzato?.trim() || null,
+            });
+          } else {
+            setAccountIdentity(null);
+          }
+        })
+        .catch(() => {
+          if (vivo) setAccountIdentity(null);
+        });
+    };
+    caricaIdentita();
+    const unsub = subscribeAccountDataChanged(caricaIdentita);
+    return () => {
+      vivo = false;
+      unsub();
+    };
+  }, [authChecked, authError, authRequired, recoveryPending, token, sessionEpoch]);
   // Senza fornitore configurato la prima schermata è Impostazioni (state/impostazioni.ts).
   useEffect(() => {
     if (!authChecked || authError || recoveryPending || (authRequired && !token)) return;
@@ -165,6 +203,7 @@ export function Shell() {
         draft={draft}
         dispatch={dispatch}
         onImportCourse={importCourse}
+        accountIdentity={accountIdentity}
       />
       {!!error && <Avviso testo={error} errore />}
     </>

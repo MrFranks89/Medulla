@@ -10,6 +10,7 @@ from .chunks import Chunk, plan_chunks
 from .concept import ConceptMergePlan, ISTRUZIONI_CONCEPT_TREE
 from .errors import GenerationError
 from .instructions import materiale
+from .rate_limit_coord import esegui_con_coordinamento_rate_limit, is_rate_limit_error
 
 SUFFISSO_CACHE = 'concept-cache.json'
 
@@ -25,7 +26,14 @@ def percorso_cache(store_root, extraction_id: str) -> Path | None:
     return Path(store_root) / f'{extraction_id}.{SUFFISSO_CACHE}'
 
 
-def leggi_cache(store_root, extraction_id: str) -> dict:
+def leggi_cache(store_root, extraction_id: str, store=None) -> dict:
+    if store is not None and isinstance(extraction_id, str) and re.fullmatch(r'[a-f0-9]{32}', extraction_id):
+        try:
+            data = store.load(extraction_id, SUFFISSO_CACHE)
+            if isinstance(data, dict) and isinstance(data.get('chunks'), dict):
+                return data
+        except Exception:
+            pass
     p = percorso_cache(store_root, extraction_id)
     if p is None or not p.exists():
         return {'schemaVersion': 1, 'chunks': {}}
@@ -38,13 +46,21 @@ def leggi_cache(store_root, extraction_id: str) -> dict:
     return {'schemaVersion': 1, 'chunks': {}}
 
 
-def conserva_chunk(store_root, extraction_id: str, chunk_id: str, impronta: str, albero: dict) -> None:
+def conserva_chunk(store_root, extraction_id: str, chunk_id: str, impronta: str, albero: dict, store=None) -> None:
+    if not isinstance(extraction_id, str) or not re.fullmatch(r'[a-f0-9]{32}', extraction_id):
+        return
+    data = leggi_cache(store_root, extraction_id, store=store)
+    chunks_dict = data.setdefault('chunks', {})
+    chunks_dict[chunk_id] = {'impronta': impronta, 'albero': albero}
+    if store is not None:
+        try:
+            store.save(extraction_id, SUFFISSO_CACHE, data)
+            return
+        except Exception:
+            pass
     p = percorso_cache(store_root, extraction_id)
     if p is None:
         return
-    data = leggi_cache(store_root, extraction_id)
-    chunks_dict = data.setdefault('chunks', {})
-    chunks_dict[chunk_id] = {'impronta': impronta, 'albero': albero}
     tmp_path = p.with_suffix('.tmp')
     try:
         tmp_path.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
@@ -144,7 +160,8 @@ def _fusione_gerarchica(trees: list[dict], chiama_fusione, fan_in: int = 8) -> d
 def albero_multiblocco(blocks: list[dict], provider, *, chiama_mappa, chiama_fusione,
                        cache: dict | None = None, impronta_comune: str = '',
                        store_root: Path | None = None, extraction_id: str | None = None,
-                       annullamento=None) -> dict:
+                       store=None, annullamento=None, on_progress=None,
+                       on_waiting_retry=None, sleep_fn=None, clock_fn=None, jitter_fn=None) -> dict:
     """Estrae l'albero concettuale per tutti i blocchi con orchestrazione MAP + REDUCE.
 
     `annullamento`: funzione senza argomenti (generation/cancellazione.py) chiamata prima di
@@ -187,17 +204,26 @@ def albero_multiblocco(blocks: list[dict], provider, *, chiama_mappa, chiama_fus
 
         if albero_dict is None:
             try:
-                res = chiama_mappa(chunk)
+                res = esegui_con_coordinamento_rate_limit(
+                    lambda c=chunk: chiama_mappa(c),
+                    chunk_id=chunk.id,
+                    on_waiting_retry=on_waiting_retry,
+                    sleep_fn=sleep_fn,
+                    clock_fn=clock_fn,
+                    jitter_fn=jitter_fn,
+                )
                 albero_dict = res.model_dump() if hasattr(res, 'model_dump') else deepcopy(res)
                 if cache is not None:
                     cache.setdefault('chunks', {})[chunk.id] = {
                         'impronta': impronta_attesa or '',
                         'albero': deepcopy(albero_dict),
                     }
-                if store_root is not None and extraction_id:
-                    conserva_chunk(store_root, extraction_id, chunk.id, impronta_attesa or '', deepcopy(albero_dict))
+                if (store is not None or store_root is not None) and extraction_id:
+                    conserva_chunk(store_root, extraction_id, chunk.id, impronta_attesa or '', deepcopy(albero_dict), store=store)
             except Exception as error:
                 if isinstance(error, GenerationError) and error.code == 'budget_guard':
+                    raise
+                if is_rate_limit_error(error):
                     raise
                 if chunk == chunks[0] and cached_chunks == 0:
                     if isinstance(error, GenerationError):
@@ -215,6 +241,8 @@ def albero_multiblocco(blocks: list[dict], provider, *, chiama_mappa, chiama_fus
                 node['originBlocks'] = list(chunk_source_ids)
 
         partial_trees.append(albero_dict)
+        if on_progress is not None:
+            on_progress(len(partial_trees), len(chunks))
 
     if not partial_trees:
         tree = {'rootTitle': '', 'branches': []}
@@ -232,7 +260,17 @@ def albero_multiblocco(blocks: list[dict], provider, *, chiama_mappa, chiama_fus
     if len(partial_trees) == 1:
         merged_tree = partial_trees[0]
     else:
-        merged_tree = _fusione_gerarchica(partial_trees, chiama_fusione, fan_in=8)
+        def _chiama_fusione_coordinata(payload: str):
+            return esegui_con_coordinamento_rate_limit(
+                lambda: chiama_fusione(payload),
+                chunk_id='concept-merge',
+                on_waiting_retry=on_waiting_retry,
+                sleep_fn=sleep_fn,
+                clock_fn=clock_fn,
+                jitter_fn=jitter_fn,
+            )
+
+        merged_tree = _fusione_gerarchica(partial_trees, _chiama_fusione_coordinata, fan_in=8)
 
     # Assegnazione id stabili finali
     root_title = partial_trees[0].get('rootTitle', '')

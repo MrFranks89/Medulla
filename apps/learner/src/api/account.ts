@@ -356,6 +356,8 @@ export interface AccountCourseItem {
   extractionId: string;
   title: string;
   status: string;
+  metadataStatus?: 'ok' | 'unreadable' | 'missing_files';
+  metadataWarning?: string | null;
   createdAt?: string;
   updatedAt?: string;
   modulesCount?: number | null;

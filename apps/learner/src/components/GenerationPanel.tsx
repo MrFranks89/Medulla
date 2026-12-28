@@ -1,36 +1,17 @@
 import React, { useEffect, useState, useRef } from 'react';
+import { View, Text, TextInput, Switch, StyleSheet, Pressable, ActivityIndicator } from 'react-native';
 import {
-  View,
-  Text,
-  TextInput,
-  Switch,
-  StyleSheet,
-  Pressable,
-  ActivityIndicator,
-} from 'react-native';
-import {
-  generationConfig,
-  generationEstimate,
-  generateDraft,
-  cancelGeneration,
-  type GenerationConfig,
-  type GenerationEstimate,
-  type Draft,
-  type DraftUsage,
+  generationConfig, generationEstimate, generateDraft, cancelGeneration,
+  type GenerationConfig, type GenerationEstimate, type Draft, type DraftUsage,
 } from '../api/generation';
 import { ErroreGenerazione, type AttesaRipresa, type BlocchiSalvati } from '../api/errors';
 import { eInterruzione, useOperazioneInterrompibile } from './operazioni/OperazioneInterrompibile';
 import { GenerationStatusBanner } from './generation/GenerationStatusBanner';
 import { SelettoreDomandeVerifica } from './generation/SelettoreDomandeVerifica';
+import { useAsyncGenerationJob } from './generation/useAsyncGenerationJob';
 import {
-  erroreRegoleVerifica,
-  etichettaGenerazione,
-  messaggioConfigurazione,
-  secondiAttesaResidui,
-  statoRipresa,
-  testoEsclusione,
-  testoPagineNonLette,
-  testoPreventivo,
+  erroreRegoleVerifica, etichettaGenerazione, messaggioConfigurazione,
+  secondiAttesaResidui, statoRipresa, testoEsclusione, testoPagineNonLette, testoPreventivo,
 } from '../state/generazione';
 import { seguiImpostazioni } from '../state/impostazioni';
 import { notifyAccountDataChanged } from '../state/accountEvents';
@@ -113,7 +94,26 @@ export function GenerationPanel({
   const nonLette = estimate?.unreadPages ?? [];
   const preventivo = testoPreventivo(estimate);
   const ripresa = statoRipresa(fallita?.ripresa ?? null, estimate);
-  const resumeAt = estimate?.resumeAt ?? fallita?.attesa?.resumeAt ?? null;
+  const { activeJob, startLongJob, cancelJob } = useAsyncGenerationJob({
+    extractionId: extraction.id,
+    onCompleted: (draft) => {
+      setBusy(false);
+      setSpesi(draft.usage ?? null);
+      notifyAccountDataChanged();
+      onDraft(draft);
+    },
+    onStopped: (job) => {
+      setBusy(false);
+      setFallita({
+        messaggio: job.error?.message || 'Generazione interrotta: i blocchi completati sono salvati.',
+        ripresa: job.savedChunks > 0 ? { salvati: job.savedChunks, totali: job.progress.total } : null,
+        attesa: job.resumeAt ? { retryAfterSeconds: job.retryAfterSeconds ?? 0, resumeAt: job.resumeAt } : null,
+      });
+      void refresh();
+    },
+  });
+  const isBusy = busy || !!activeJob;
+  const resumeAt = activeJob?.resumeAt ?? estimate?.resumeAt ?? fallita?.attesa?.resumeAt ?? null;
   const secondiAttesa = secondiAttesaResidui(resumeAt, adessoMs);
   const alive = useRef(true);
 
@@ -177,6 +177,25 @@ export function GenerationPanel({
   }
 
   function generate(ricomincia = false) {
+    if (isBusy) return;
+    if (estimate?.isLongJob) {
+      setBusy(true); setError(''); setFallita(null); setConflittoServer(false);
+      void startLongJob({
+        title, acknowledgeWarnings: ack, excludePages: escluseRef.current, restart: ricomincia,
+        questionsPerCheck, passingScoreCheck, passingScoreGate, examMode, maxAttempts,
+      }).catch((e) => {
+        if (!alive.current) return;
+        setBusy(false);
+        if (e instanceof ErroreGenerazione && e.codice === 'generation_in_progress') setConflittoServer(true);
+        else setFallita({
+          messaggio: e instanceof Error ? e.message : 'Generazione non riuscita.',
+          ripresa: e instanceof ErroreGenerazione ? e.ripresa : null,
+          attesa: e instanceof ErroreGenerazione ? e.attesa : null,
+        });
+        void refresh();
+      });
+      return;
+    }
     esegui(
       'generazione',
       `la generazione del corso «${title}»`,
@@ -233,7 +252,7 @@ export function GenerationPanel({
   }
 
   const disabledGenerate =
-    busy ||
+    isBusy ||
     secondiAttesa > 0 ||
     extraction.blocks.length === 0 ||
     !config?.configured ||
@@ -305,26 +324,24 @@ export function GenerationPanel({
 
       <GenerationStatusBanner
         error={error}
-        fallitaMessaggio={fallita?.messaggio ?? null}
+        fallitaMessaggio={activeJob?.status === 'waiting_retry' ? null : (fallita?.messaggio ?? null)}
         resumeAt={resumeAt}
         secondiAttesa={secondiAttesa}
         ripresa={ripresa}
+        progresso={activeJob?.progress ?? null}
         conflittoServer={conflittoServer}
-        onTerminateAndStart={() => {
-          setConflittoServer(false);
-          void cancelGeneration(extraction.id).then(() => generate());
-        }}
+        onTerminateAndStart={() => { setConflittoServer(false); void cancelGeneration(extraction.id).then(() => generate()); }}
         onDismissConflict={() => setConflittoServer(false)}
       />
 
-      <SelettoreDomandeVerifica value={questionsPerCheck} onChange={setQuestionsPerCheck} disabled={busy} />
+      <SelettoreDomandeVerifica value={questionsPerCheck} onChange={setQuestionsPerCheck} disabled={isBusy} />
       {!!erroreSoglie && <Notice text={erroreSoglie} error />}
 
       <View style={localStyles.actionsRow}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={etichettaGenerazione(busy, ripresa, secondiAttesa)}
-          accessibilityState={{ disabled: disabledGenerate, busy }}
+          accessibilityLabel={etichettaGenerazione(isBusy, ripresa, secondiAttesa)}
+          accessibilityState={{ disabled: disabledGenerate, busy: isBusy }}
           disabled={disabledGenerate}
           onPress={() => generate()}
           style={({ pressed }) => [
@@ -334,16 +351,16 @@ export function GenerationPanel({
             pressed && !disabledGenerate && localStyles.primaryBtnPressed,
           ]}
         >
-          {busy && <ActivityIndicator color="white" size="small" style={{ marginRight: 8 }} />}
+          {isBusy && <ActivityIndicator color="white" size="small" style={{ marginRight: 8 }} />}
           <Text style={localStyles.primaryBtnText}>
-            {etichettaGenerazione(busy, ripresa, secondiAttesa)}
+            {etichettaGenerazione(isBusy, ripresa, secondiAttesa)}
           </Text>
         </Pressable>
-        {busy && (
+        {isBusy && (
           <Button
             label="Interrompi"
             secondary
-            onPress={() => interrompiRef.current?.()}
+            onPress={() => (activeJob ? void cancelJob() : interrompiRef.current?.())}
           />
         )}
         {!!ripresa && (
@@ -373,13 +390,8 @@ const localStyles = StyleSheet.create({
   inputHint: { fontSize: 12, color: colors.muted },
   actionsRow: { flexDirection: 'row', gap: 12, flexWrap: 'wrap', alignItems: 'center' },
   primaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.teal,
-    paddingHorizontal: 24,
-    paddingVertical: 14,
-    borderRadius: 12,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    backgroundColor: colors.teal, paddingHorizontal: 24, paddingVertical: 14, borderRadius: 12,
   },
   primaryBtnDisabled: { opacity: 0.45 },
   primaryBtnPressed: { opacity: 0.8 },

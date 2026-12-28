@@ -158,6 +158,7 @@ def _inserisci_outbox_idempotente(
     oggetto: str,
     corpo_testo: str,
     now_iso: str,
+    auto_dispatch: int = 1,
 ) -> bool:
     """Inserisce una riga in email_outbox senza mai silenziare errori di schema/CHECK.
 
@@ -173,26 +174,48 @@ def _inserisci_outbox_idempotente(
         return False
 
     try:
-        conn.execute(
-            """
-            INSERT INTO email_outbox (
-                dedup_key, transaction_id, tipo_destinatario, destinatario_email,
-                oggetto, corpo_testo, stato, tentativi, max_tentativi,
-                ultimo_errore, prossimo_tentativo_il, creato_il, inviato_il
-            ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, NULL, ?, ?, NULL)
-            """,
-            (
-                dedup_key,
-                transaction_id,
-                tipo_destinatario,
-                destinatario_email,
-                oggetto,
-                corpo_testo,
-                MAX_EMAIL_RETRIES,
-                now_iso,
-                now_iso,
-            ),
-        )
+        if auto_dispatch:
+            conn.execute(
+                """
+                INSERT INTO email_outbox (
+                    dedup_key, transaction_id, tipo_destinatario, destinatario_email,
+                    oggetto, corpo_testo, stato, tentativi, max_tentativi,
+                    ultimo_errore, prossimo_tentativo_il, creato_il, inviato_il
+                ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, NULL, ?, ?, NULL)
+                """,
+                (
+                    dedup_key,
+                    transaction_id,
+                    tipo_destinatario,
+                    destinatario_email,
+                    oggetto,
+                    corpo_testo,
+                    MAX_EMAIL_RETRIES,
+                    now_iso,
+                    now_iso,
+                ),
+            )
+        else:
+            conn.execute(
+                """
+                INSERT INTO email_outbox (
+                    dedup_key, transaction_id, tipo_destinatario, destinatario_email,
+                    oggetto, corpo_testo, stato, tentativi, max_tentativi,
+                    ultimo_errore, prossimo_tentativo_il, creato_il, inviato_il, auto_dispatch
+                ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, ?, NULL, ?, ?, NULL, 0)
+                """,
+                (
+                    dedup_key,
+                    transaction_id,
+                    tipo_destinatario,
+                    destinatario_email,
+                    oggetto,
+                    corpo_testo,
+                    MAX_EMAIL_RETRIES,
+                    now_iso,
+                    now_iso,
+                ),
+            )
         return True
     except DB_INTEGRITY_ERRORS:
         # Unico caso idempotente tollerato: race concorrente sullo stesso dedup_key.
@@ -293,6 +316,7 @@ def processa_outbox_email(
     provider: EmailProvider | None = None,
     *,
     max_batch: int = 20,
+    only_dedup_key: str | None = None,
     now_utc: datetime | None = None,
 ) -> dict[str, int]:
     """Spedisce i messaggi pendenti/retry tramite il motore atomico con lease e factory reale.
@@ -305,6 +329,7 @@ def processa_outbox_email(
         db_target,
         provider=provider,
         max_batch=max_batch,
+        only_dedup_key=only_dedup_key,
         now_utc=now_utc,
     )
     return {

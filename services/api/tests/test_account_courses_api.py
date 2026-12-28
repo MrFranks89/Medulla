@@ -215,7 +215,7 @@ def test_generazione_resta_bozza_fino_a_publish_con_revisione(tmp_path, monkeypa
     assert courses_after[0]["status"] == "published"
 
 
-def test_errore_salva_corso_registrato_in_log_e_generazione_risponde_201(tmp_path, monkeypatch, caplog):
+def test_errore_salva_corso_registrato_in_log_e_generazione_segnala_503_esplicito(tmp_path, monkeypatch, caplog):
     import logging
     from formazione_api.account import corsi as corsi_mod
     from test_api import extraction, upload
@@ -237,7 +237,8 @@ def test_errore_salva_corso_registrato_in_log_e_generazione_risponde_201(tmp_pat
     with caplog.at_level(logging.ERROR, logger="formazione_api.account"):
         res = client.post(f"/extractions/{ext_id}/generate", json={"title": "Corso M04"})
 
-    assert res.status_code == 201, res.text
+    assert res.status_code == 503, res.text
+    assert res.json()["detail"]["code"] == "COURSES_INDEX_WRITE_ERROR"
     error_records = [r for r in caplog.records if r.levelno == logging.ERROR and r.name == "formazione_api.account"]
     assert len(error_records) >= 1
     assert any("salva_corso_utente" in r.getMessage() for r in error_records)

@@ -120,7 +120,7 @@ export function CorsiScreen({ onOpenCourse, onNavigateMaterials }: CorsiScreenPr
         </Text>
       </View>
 
-      {!!error && <Notice text={error} error />}
+      {!!error && courses.length > 0 && <Notice text={error} error />}
 
       {loading ? (
         <Card>
@@ -129,6 +129,18 @@ export function CorsiScreen({ onOpenCourse, onNavigateMaterials }: CorsiScreenPr
             <Text style={[styles.subtitle, dark && { color: C.textMuted }]}>
               Caricamento dei tuoi corsi...
             </Text>
+          </View>
+        </Card>
+      ) : error && courses.length === 0 ? (
+        <Card>
+          <View style={styles.emptyBox}>
+            <Text style={[styles.emptyTitle, dark && { color: C.text }]}>
+              Servizio corsi temporaneamente non disponibile
+            </Text>
+            <Text style={[styles.subtitle, dark && { color: C.textMuted, textAlign: 'center' }]}>
+              {error}
+            </Text>
+            <Button label="Riprova" onPress={() => void loadCourses()} />
           </View>
         </Card>
       ) : courses.length === 0 ? (
@@ -174,6 +186,13 @@ export function CorsiScreen({ onOpenCourse, onNavigateMaterials }: CorsiScreenPr
                       <View style={[styles.draftBadge, dark && styles.draftBadgeDark]}>
                         <Text style={[styles.draftBadgeText, dark && styles.draftBadgeTextDark]}>
                           Bozza da revisionare
+                        </Text>
+                      </View>
+                    )}
+                    {course.metadataStatus && course.metadataStatus !== 'ok' && (
+                      <View style={[styles.degradedBadge, dark && styles.degradedBadgeDark]}>
+                        <Text style={[styles.degradedBadgeText, dark && styles.degradedBadgeTextDark]}>
+                          {course.metadataWarning || 'File o metadati del corso non leggibili'}
                         </Text>
                       </View>
                     )}
@@ -315,6 +334,16 @@ const styles = StyleSheet.create({
   },
   draftBadgeText: { fontSize: 11, fontWeight: '700', color: '#92400e' },
   draftBadgeTextDark: { color: '#fcd34d' },
+  degradedBadge: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#fee2e2',
+    borderRadius: 99,
+    paddingHorizontal: 10,
+    paddingVertical: 2,
+  },
+  degradedBadgeDark: { backgroundColor: '#7f1d1d' },
+  degradedBadgeText: { fontSize: 11, fontWeight: '700', color: '#991b1b' },
+  degradedBadgeTextDark: { color: '#fecaca' },
   metaText: { fontSize: 13, color: colors.muted },
   regenText: { fontSize: 12, fontWeight: '600', color: colors.muted },
   hint: { fontSize: 11, color: colors.muted, fontStyle: 'italic' },

@@ -124,7 +124,7 @@ def test_whatsapp_prepare_e_email_invito_outbox_e_rate_limit(tmp_path: Path) -> 
             email_provider=_fake_provider(mode="fail"),
         )
     assert exc_fail.value.status_code == 502
-    assert exc_fail.value.code == "EMAIL_DELIVERY_FAILED"
+    assert exc_fail.value.code == "EMAIL_DELIVERY_TEMPORARY_ERROR"
 
     # Provider reale/configurato -> invio riuscito + oggetto/corpo corretti
     ok_provider = _fake_provider(mode="ok")

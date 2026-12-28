@@ -4,7 +4,7 @@ import ReactTestRenderer, { act } from 'react-test-renderer';
 import { Text } from 'react-native';
 import * as Picker from 'expo-document-picker';
 import { uploadDocument, extractDocument } from '../api/documents';
-import { fetchConceptTree } from '../api/generation';
+import { startConceptTreeJob } from '../api/generation';
 import { Button } from '../components/ui';
 import { ImportScreen } from './ImportScreen';
 
@@ -22,13 +22,14 @@ jest.mock('../api/generation', () => ({
     Promise.resolve({ tokens: 1000, costEur: 0.05, estimatedMinutes: 2, unreadPages: [] }),
   ),
   generateDraft: jest.fn(),
-  fetchConceptTree: jest.fn(),
+  startConceptTreeJob: jest.fn(),
+  getActiveGenerationJob: jest.fn(() => Promise.resolve(null)),
 }));
 
 const mockPicker = Picker.getDocumentAsync as jest.MockedFunction<typeof Picker.getDocumentAsync>;
 const mockUpload = uploadDocument as jest.MockedFunction<typeof uploadDocument>;
 const mockExtract = extractDocument as jest.MockedFunction<typeof extractDocument>;
-const mockTree = fetchConceptTree as jest.MockedFunction<typeof fetchConceptTree>;
+const mockTree = startConceptTreeJob as jest.MockedFunction<typeof startConceptTreeJob>;
 
 function readText(renderer: ReactTestRenderer.ReactTestRenderer): string {
   return renderer.root.findAllByType(Text).map((t) => t.props.children).flat().join(' ');
@@ -90,24 +91,32 @@ describe('ImportScreen flusso config-materiale-studio e scheda nodo', () => {
       blocks: [{ id: 'b1', label: 'P1', page: 1, text: 'Testo di riferimento.' }],
     });
     mockTree.mockResolvedValueOnce({
-      schemaVersion: 1,
-      id: 'tree-detail',
-      rootTitle: 'Sicurezza Sul Lavoro',
-      branches: [
-        {
-          id: 'b1',
-          title: 'Prevenzione',
-          nodes: [
-            {
-              id: 'n1',
-              title: 'Valutazione dei rischi',
-              summary: 'Analisi preventiva dei pericoli in azienda.',
-              sourceRefs: ['p. 1'],
-              keyTerms: ['Analisi preventiva', 'Pericoli in azienda'],
-            },
-          ],
-        },
-      ],
+      jobId: 'job-tree-detail',
+      jobKind: 'concept_tree',
+      extractionId: 'ext-node-1',
+      status: 'completed',
+      progress: { completed: 1, total: 1 },
+      savedChunks: 1,
+      conceptTree: {
+        schemaVersion: 1,
+        id: 'tree-detail',
+        rootTitle: 'Sicurezza Sul Lavoro',
+        branches: [
+          {
+            id: 'b1',
+            title: 'Prevenzione',
+            nodes: [
+              {
+                id: 'n1',
+                title: 'Valutazione dei rischi',
+                summary: 'Analisi preventiva dei pericoli in azienda.',
+                sourceRefs: ['p. 1'],
+                keyTerms: ['Analisi preventiva', 'Pericoli in azienda'],
+              },
+            ],
+          },
+        ],
+      },
     });
 
     const extractBtn = renderer.root

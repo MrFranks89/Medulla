@@ -10,6 +10,14 @@ from .db import DB_OPERATIONAL_ERRORS, applica_migrazioni, db_transaction, open_
 
 logger = logging.getLogger("formazione_api.account")
 
+
+class CoursesStorageError(RuntimeError):
+    """Errore controllato di accesso/lettura database corsi (mai mascherato come lista vuota)."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
 # Costante unificata per piano, configurabile
 MAX_RIGENERAZIONI_PER_PIANO: dict[str, int] = {
     'normale': 3,
@@ -34,18 +42,24 @@ def salva_corso_utente(
     piano: Optional[str] = None,
     stato: str = 'attivo',
     tipo: str = 'corso',
+    raise_on_error: bool = False,
 ) -> None:
     """Registra o aggiorna un corso o una riga di estrazione associata all'account utente."""
     tipo_valido = 'estrazione' if tipo == 'estrazione' else 'corso'
     try:
         db_path = resolve_db_path(db_target)
         conn = open_db(db_path)
-    except Exception:
+    except Exception as exc:
         logger.exception(
             "salva_corso_utente: impossibile aprire il database (user_id=%s, extraction_id=%s)",
             user_id,
             extraction_id,
         )
+        if raise_on_error:
+            raise CoursesStorageError(
+                "COURSES_INDEX_WRITE_ERROR",
+                "Impossibile registrare il corso nell'indice account.",
+            ) from exc
         return
     now = datetime.now(timezone.utc).isoformat()
     max_rig = max_rigenerazioni_piano(piano)
@@ -87,12 +101,17 @@ def salva_corso_utente(
         except DB_OPERATIONAL_ERRORS:
             applica_migrazioni(conn)
             _esegui()
-    except Exception:
+    except Exception as exc:
         logger.exception(
             "salva_corso_utente: errore scrittura database (user_id=%s, extraction_id=%s)",
             user_id,
             extraction_id,
         )
+        if raise_on_error:
+            raise CoursesStorageError(
+                "COURSES_INDEX_WRITE_ERROR",
+                "Impossibile registrare il corso nell'indice account.",
+            ) from exc
     finally:
         conn.close()
 
@@ -110,11 +129,7 @@ def puo_rigenerare(
         db_path = resolve_db_path(db_target)
         conn = open_db(db_path)
     except Exception:
-        logger.exception(
-            "puo_rigenerare: impossibile aprire il database, ripiego consentito (user_id=%s, extraction_id=%s)",
-            user_id,
-            extraction_id,
-        )
+        logger.exception("puo_rigenerare: db open error (user_id=%s, extraction_id=%s)", user_id, extraction_id)
         return (True, 0, DEFAULT_MAX_RIGENERAZIONI)
 
     def _esegui() -> tuple[bool, int, int]:
@@ -136,11 +151,7 @@ def puo_rigenerare(
             applica_migrazioni(conn)
             return _esegui()
     except Exception:
-        logger.exception(
-            "puo_rigenerare: errore lettura database, ripiego consentito (user_id=%s, extraction_id=%s)",
-            user_id,
-            extraction_id,
-        )
+        logger.exception("puo_rigenerare: db read error (user_id=%s, extraction_id=%s)", user_id, extraction_id)
         return (True, 0, DEFAULT_MAX_RIGENERAZIONI)
     finally:
         conn.close()
@@ -159,11 +170,7 @@ def consuma_rigenerazione(
         db_path = resolve_db_path(db_target)
         conn = open_db(db_path)
     except Exception:
-        logger.exception(
-            "consuma_rigenerazione: impossibile aprire il database, ripiego consentito (user_id=%s, extraction_id=%s)",
-            user_id,
-            extraction_id,
-        )
+        logger.exception("consuma_rigenerazione: db open error (user_id=%s, extraction_id=%s)", user_id, extraction_id)
         return (True, 1, DEFAULT_MAX_RIGENERAZIONI)
     now = datetime.now(timezone.utc).isoformat()
 
@@ -205,11 +212,7 @@ def consuma_rigenerazione(
             applica_migrazioni(conn)
             return _esegui()
     except Exception:
-        logger.exception(
-            "consuma_rigenerazione: errore aggiornamento database, ripiego consentito (user_id=%s, extraction_id=%s)",
-            user_id,
-            extraction_id,
-        )
+        logger.exception("consuma_rigenerazione: db write error (user_id=%s, extraction_id=%s)", user_id, extraction_id)
         return (True, 1, DEFAULT_MAX_RIGENERAZIONI)
     finally:
         conn.close()
@@ -220,13 +223,16 @@ def elenco_corsi_utente(
     user_id: str,
     store=None,
 ) -> list[dict]:
-    """Restituisce l'elenco dei corsi salvati per l'utente con dettagli e rigenerazioni."""
+    """Restituisce l'elenco dei corsi salvati per l'utente; propaga CoursesStorageError su errori DB."""
     try:
         db_path = resolve_db_path(db_target)
         conn = open_db(db_path)
-    except Exception:
+    except Exception as exc:
         logger.exception("elenco_corsi_utente: impossibile aprire il database (user_id=%s)", user_id)
-        return []
+        raise CoursesStorageError(
+            "COURSES_DB_UNAVAILABLE",
+            "Servizio corsi temporaneamente non disponibile. Riprova tra qualche istante.",
+        ) from exc
 
     def _esegui() -> list[dict]:
         cur = conn.execute(
@@ -249,6 +255,8 @@ def elenco_corsi_utente(
             modules_count: int | None = None
             questions_count: int | None = None
             stato_corso = r['stato']
+            metadata_status = 'ok'
+            metadata_warning: str | None = None
             if store is not None:
                 try:
                     course_file = store.load(ext_id, 'course.json')
@@ -261,6 +269,8 @@ def elenco_corsi_utente(
                         c = draft_file
                     else:
                         c = None
+                        metadata_status = 'missing_files'
+                        metadata_warning = 'File del corso non trovati nello storage: riprova o contatta il supporto.'
                     course_obj = c.get('course') if isinstance(c, dict) and isinstance(c.get('course'), dict) else (c if isinstance(c, dict) else None)
                     if course_obj:
                         titolo = course_obj.get('title', titolo)
@@ -268,7 +278,12 @@ def elenco_corsi_utente(
                             modules_count = len(course_obj['modules'])
                         if isinstance(course_obj.get('questions'), list):
                             questions_count = len(course_obj['questions'])
+                    elif c is not None:
+                        metadata_status = 'unreadable'
+                        metadata_warning = 'Metadati del corso danneggiati o non leggibili.'
                 except Exception:
+                    metadata_status = 'unreadable'
+                    metadata_warning = 'Metadati o file del corso temporaneamente non leggibili.'
                     logger.warning(
                         "elenco_corsi_utente: metadati file non leggibili (user_id=%s, extraction_id=%s)",
                         user_id,
@@ -279,6 +294,8 @@ def elenco_corsi_utente(
                 'extractionId': ext_id,
                 'title': titolo,
                 'status': stato_corso,
+                'metadataStatus': metadata_status,
+                'metadataWarning': metadata_warning,
                 'createdAt': r['creato_il'],
                 'updatedAt': r['aggiornato_il'],
                 'modulesCount': modules_count,
@@ -295,9 +312,14 @@ def elenco_corsi_utente(
         except DB_OPERATIONAL_ERRORS:
             applica_migrazioni(conn)
             return _esegui()
-    except Exception:
+    except CoursesStorageError:
+        raise
+    except Exception as exc:
         logger.exception("elenco_corsi_utente: errore lettura database (user_id=%s)", user_id)
-        return []
+        raise CoursesStorageError(
+            "COURSES_DB_UNAVAILABLE",
+            "Servizio corsi temporaneamente non disponibile. Riprova tra qualche istante.",
+        ) from exc
     finally:
         conn.close()
 
@@ -313,11 +335,7 @@ def elimina_corso_utente(
         db_path = resolve_db_path(db_target)
         conn = open_db(db_path)
     except Exception:
-        logger.exception(
-            "elimina_corso_utente: impossibile aprire il database (user_id=%s, extraction_id=%s)",
-            user_id,
-            extraction_id,
-        )
+        logger.exception("elimina_corso_utente: db open error (user_id=%s, extraction_id=%s)", user_id, extraction_id)
         raise
 
     now = datetime.now(timezone.utc).isoformat()
@@ -344,11 +362,7 @@ def elimina_corso_utente(
             applica_migrazioni(conn)
             trovato = _esegui()
     except Exception:
-        logger.exception(
-            "elimina_corso_utente: errore database (user_id=%s, extraction_id=%s)",
-            user_id,
-            extraction_id,
-        )
+        logger.exception("elimina_corso_utente: db error (user_id=%s, extraction_id=%s)", user_id, extraction_id)
         raise
     finally:
         conn.close()

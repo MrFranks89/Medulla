@@ -7,6 +7,7 @@ from typing import Any
 import uuid
 
 from ..account.db import DB_OPERATIONAL_ERRORS, applica_migrazioni, db_transaction, open_db, resolve_db_path
+from .rate_limit_coord import USER_FRIENDLY_429_MESSAGE
 
 
 def _apri_e_assicura(db_target: Path | str | None):
@@ -37,9 +38,10 @@ def crea_o_riusa_job(
     extraction_id: str,
     blocchi_totali: int,
     saved_chunks: int = 0,
+    job_kind: str = "course",
     now_utc: datetime | None = None,
 ) -> tuple[dict[str, Any], bool]:
-    """Crea un nuovo job asincrono o riusa quello già attivo per (user_id, extraction_id)."""
+    """Crea un nuovo job asincrono o riusa quello già attivo per (user_id, extraction_id, job_kind)."""
     now = now_utc or datetime.now(timezone.utc)
     now_iso = now.isoformat()
     conn = _apri_e_assicura(db_target)
@@ -48,18 +50,18 @@ def crea_o_riusa_job(
             attivo = conn.execute(
                 """
                 SELECT * FROM draft_jobs
-                WHERE user_id = ? AND extraction_id = ? AND stato IN ('queued', 'running')
+                WHERE user_id = ? AND extraction_id = ?
+                  AND COALESCE(job_kind, 'course') = ?
+                  AND stato IN ('queued', 'running', 'waiting_retry')
                 ORDER BY creato_il DESC
                 LIMIT 1
                 """,
-                (user_id, extraction_id),
+                (user_id, extraction_id, job_kind),
             ).fetchone()
             if attivo:
                 job = dict(attivo)
-                # Se il processo è vivo (queued recente o lease attivo) riusa il job senza duplicare.
-                if job["stato"] == "queued" or _lease_attivo_per_estrazione(conn, user_id, extraction_id, now_iso):
+                if job["stato"] in ("queued", "waiting_retry") or _lease_attivo_per_estrazione(conn, user_id, extraction_id, now_iso):
                     return job, True
-                # Processo riavviato/crashato: marca recuperabile dai blocchi salvati.
                 conn.execute(
                     """
                     UPDATE draft_jobs
@@ -75,14 +77,14 @@ def crea_o_riusa_job(
             conn.execute(
                 """
                 INSERT INTO draft_jobs (
-                    job_id, user_id, extraction_id, stato,
+                    job_id, user_id, extraction_id, job_kind, stato,
                     blocchi_completati, blocchi_totali, draft_id,
                     errore_code, errore_message, saved_chunks,
                     retry_after_seconds, resume_at, owner_token,
                     creato_il, aggiornato_il, completato_il
-                ) VALUES (?, ?, ?, 'queued', ?, ?, NULL, NULL, NULL, ?, NULL, NULL, NULL, ?, ?, NULL)
+                ) VALUES (?, ?, ?, ?, 'queued', ?, ?, NULL, NULL, NULL, ?, NULL, NULL, NULL, ?, ?, NULL)
                 """,
-                (job_id, user_id, extraction_id, saved_chunks, blocchi_totali, saved_chunks, now_iso, now_iso),
+                (job_id, user_id, extraction_id, job_kind, saved_chunks, blocchi_totali, saved_chunks, now_iso, now_iso),
             )
             row = conn.execute("SELECT * FROM draft_jobs WHERE job_id = ?", (job_id,)).fetchone()
             return dict(row), False
@@ -103,27 +105,97 @@ def aggiorna_progresso_job(
     conn = _apri_e_assicura(db_target)
     try:
         with db_transaction(conn):
+            saved = saved_chunks if saved_chunks is not None else blocchi_completati
             if blocchi_totali is not None:
                 conn.execute(
                     """
                     UPDATE draft_jobs
                     SET stato = ?, blocchi_completati = ?, blocchi_totali = ?,
-                        saved_chunks = ?, aggiornato_il = ?
-                    WHERE job_id = ? AND stato IN ('queued', 'running')
+                        saved_chunks = ?, retry_after_seconds = NULL, resume_at = NULL,
+                        errore_code = NULL, errore_message = NULL, aggiornato_il = ?
+                    WHERE job_id = ? AND stato IN ('queued', 'running', 'waiting_retry')
                     """,
-                    (stato, blocchi_completati, blocchi_totali, saved_chunks if saved_chunks is not None else blocchi_completati, now_iso, job_id),
+                    (stato, blocchi_completati, blocchi_totali, saved, now_iso, job_id),
                 )
             else:
                 conn.execute(
                     """
                     UPDATE draft_jobs
-                    SET stato = ?, blocchi_completati = ?, saved_chunks = ?, aggiornato_il = ?
-                    WHERE job_id = ? AND stato IN ('queued', 'running')
+                    SET stato = ?, blocchi_completati = ?, saved_chunks = ?,
+                        retry_after_seconds = NULL, resume_at = NULL,
+                        errore_code = NULL, errore_message = NULL, aggiornato_il = ?
+                    WHERE job_id = ? AND stato IN ('queued', 'running', 'waiting_retry')
                     """,
-                    (stato, blocchi_completati, saved_chunks if saved_chunks is not None else blocchi_completati, now_iso, job_id),
+                    (stato, blocchi_completati, saved, now_iso, job_id),
                 )
     finally:
         conn.close()
+
+
+def imposta_waiting_retry_job(
+    db_target: Path | str | None,
+    job_id: str,
+    *,
+    retry_after_seconds: int,
+    resume_at: str,
+    saved_chunks: int | None = None,
+) -> None:
+    """Porta un job in attesa controllata waiting_retry durante una pausa Retry-After/backoff."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    conn = _apri_e_assicura(db_target)
+    try:
+        with db_transaction(conn):
+            if saved_chunks is not None:
+                conn.execute(
+                    """
+                    UPDATE draft_jobs
+                    SET stato = 'waiting_retry', retry_after_seconds = ?, resume_at = ?,
+                        saved_chunks = ?, errore_code = 'rate_limit_cooldown',
+                        errore_message = ?, aggiornato_il = ?
+                    WHERE job_id = ? AND stato IN ('queued', 'running', 'waiting_retry')
+                    """,
+                    (retry_after_seconds, resume_at, saved_chunks, USER_FRIENDLY_429_MESSAGE, now_iso, job_id),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE draft_jobs
+                    SET stato = 'waiting_retry', retry_after_seconds = ?, resume_at = ?,
+                        errore_code = 'rate_limit_cooldown', errore_message = ?, aggiornato_il = ?
+                    WHERE job_id = ? AND stato IN ('queued', 'running', 'waiting_retry')
+                    """,
+                    (retry_after_seconds, resume_at, USER_FRIENDLY_429_MESSAGE, now_iso, job_id),
+                )
+    finally:
+        conn.close()
+
+
+def ottieni_job_attivo(
+    db_target: Path | str | None,
+    *,
+    user_id: str,
+    extraction_id: str,
+    job_kind: str = "course",
+) -> dict[str, Any] | None:
+    """Restituisce l'eventuale job attivo per ripresa UI dopo refresh pagina."""
+    conn = _apri_e_assicura(db_target)
+    try:
+        row = conn.execute(
+            """
+            SELECT job_id FROM draft_jobs
+            WHERE user_id = ? AND extraction_id = ?
+              AND COALESCE(job_kind, 'course') = ?
+              AND stato IN ('queued', 'running', 'waiting_retry')
+            ORDER BY creato_il DESC
+            LIMIT 1
+            """,
+            (user_id, extraction_id, job_kind),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return None
+    return ottieni_job(db_target, row["job_id"], user_id=user_id)
 
 
 def completa_job(db_target: Path | str | None, job_id: str, *, draft_id: str, blocchi_totali: int) -> None:
@@ -155,6 +227,7 @@ def fallisci_job(
     saved_chunks: int = 0,
     retry_after_seconds: int | None = None,
     resume_at: str | None = None,
+    draft_id: str | None = None,
 ) -> None:
     now_iso = datetime.now(timezone.utc).isoformat()
     conn = _apri_e_assicura(db_target)
@@ -164,10 +237,11 @@ def fallisci_job(
                 """
                 UPDATE draft_jobs
                 SET stato = ?, errore_code = ?, errore_message = ?, saved_chunks = ?,
-                    retry_after_seconds = ?, resume_at = ?, aggiornato_il = ?
+                    retry_after_seconds = ?, resume_at = ?,
+                    draft_id = COALESCE(?, draft_id), aggiornato_il = ?
                 WHERE job_id = ?
                 """,
-                (stato, code, message, saved_chunks, retry_after_seconds, resume_at, now_iso, job_id),
+                (stato, code, message, saved_chunks, retry_after_seconds, resume_at, draft_id, now_iso, job_id),
             )
     finally:
         conn.close()

@@ -4,7 +4,7 @@ import ReactTestRenderer, { act } from 'react-test-renderer';
 import { TextInput, Image, Text } from 'react-native';
 import * as Picker from 'expo-document-picker';
 import { uploadDocument, extractDocument, type Document } from '../api/documents';
-import { fetchConceptTree } from '../api/generation';
+import { startConceptTreeJob } from '../api/generation';
 import { Button } from '../components/ui';
 import { ImportScreen } from './ImportScreen';
 
@@ -38,13 +38,14 @@ jest.mock('../api/generation', () => ({
     })
   ),
   generateDraft: jest.fn(),
-  fetchConceptTree: jest.fn(),
+  startConceptTreeJob: jest.fn(),
+  getActiveGenerationJob: jest.fn(() => Promise.resolve(null)),
 }));
 
 const mockPicker = Picker.getDocumentAsync as jest.MockedFunction<typeof Picker.getDocumentAsync>;
 const mockUpload = uploadDocument as jest.MockedFunction<typeof uploadDocument>;
 const mockExtract = extractDocument as jest.MockedFunction<typeof extractDocument>;
-const mockFetchConceptTree = fetchConceptTree as jest.MockedFunction<typeof fetchConceptTree>;
+const mockStartConceptTreeJob = startConceptTreeJob as jest.MockedFunction<typeof startConceptTreeJob>;
 
 describe('ImportScreen anteprima persistente e navigazione', () => {
   beforeEach(() => {
@@ -343,20 +344,28 @@ describe('ImportScreen anteprima persistente e navigazione', () => {
       ],
     });
 
-    mockFetchConceptTree.mockResolvedValueOnce({
-      schemaVersion: 1,
-      id: 'tree-1',
-      rootTitle: 'Sicurezza Sul Lavoro',
-      branches: [{
-        id: 'branch-1',
-        title: 'Prevenzione',
-        nodes: [{
-          id: 'node-1',
-          title: 'Valutazione dei rischi',
-          summary: 'Analisi preventiva dei pericoli in azienda.',
-          sourceRefs: ['p. 1'],
+    mockStartConceptTreeJob.mockResolvedValueOnce({
+      jobId: 'job-map-1',
+      jobKind: 'concept_tree',
+      extractionId: 'ext-map-1',
+      status: 'completed',
+      progress: { completed: 1, total: 1 },
+      savedChunks: 1,
+      conceptTree: {
+        schemaVersion: 1,
+        id: 'tree-1',
+        rootTitle: 'Sicurezza Sul Lavoro',
+        branches: [{
+          id: 'branch-1',
+          title: 'Prevenzione',
+          nodes: [{
+            id: 'node-1',
+            title: 'Valutazione dei rischi',
+            summary: 'Analisi preventiva dei pericoli in azienda.',
+            sourceRefs: ['p. 1'],
+          }],
         }],
-      }],
+      },
     });
 
     const extractBtn = renderer.root
@@ -370,7 +379,7 @@ describe('ImportScreen anteprima persistente e navigazione', () => {
     expect(mapBtn).toBeDefined();
     await act(async () => { await mapBtn?.props.onPress(); });
 
-    expect(mockFetchConceptTree).toHaveBeenCalledWith('ext-map-1', [], expect.anything());
+    expect(mockStartConceptTreeJob).toHaveBeenCalledWith('ext-map-1', []);
     let allTexts = renderer.root.findAllByType(Text).map((t) => t.props.children).flat().join(' ');
     expect(allTexts).toContain('Sicurezza Sul Lavoro');
     expect(allTexts).toContain('Prevenzione');

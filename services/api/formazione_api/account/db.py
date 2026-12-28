@@ -23,6 +23,8 @@ from .migrazioni_011 import SQLITE_MIGRAZIONE_011
 from .migrazioni_012 import SQLITE_MIGRAZIONE_012
 from .migrazioni_013 import SQLITE_MIGRAZIONE_013
 from .migrazioni_014 import SQLITE_MIGRAZIONE_014
+from .migrazioni_015 import SQLITE_MIGRAZIONE_015
+from .migrazioni_016 import SQLITE_MIGRAZIONE_016
 
 _op_errors: list[type[BaseException]] = [sqlite3.OperationalError]
 _int_errors: list[type[BaseException]] = [sqlite3.IntegrityError]
@@ -206,6 +208,8 @@ MIGRAZIONI: list[tuple[int, str, str]] = [
     (12, "012_inviti_referral_e_outbox_invitee", SQLITE_MIGRAZIONE_012),
     (13, "013_ruoli_admin_audit_e_eliminazioni", SQLITE_MIGRAZIONE_013),
     (14, "014_eliminazioni_metadati_storici", SQLITE_MIGRAZIONE_014),
+    (15, "015_draft_jobs_waiting_retry_e_kind", SQLITE_MIGRAZIONE_015),
+    (16, "016_email_outbox_auto_dispatch", SQLITE_MIGRAZIONE_016),
 ]
 
 

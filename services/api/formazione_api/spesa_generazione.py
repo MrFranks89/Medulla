@@ -386,9 +386,9 @@ def genera_con_tetto(extraction: dict, provider, store, corsa_id: str, escluse=(
             reg.aggiorna_corsa(corsa)
 
 
-def genera_mappa_con_tetto(extraction: dict, provider, store, corsa_id: str, escluse=(), scope: str = 'local', annullamento=None) -> dict:
+def genera_mappa_con_tetto(extraction: dict, provider, store, corsa_id: str, escluse=(), scope: str = 'local', annullamento=None, **kwargs) -> dict:
     from .spesa_mappa import genera_mappa_con_tetto as _genera_mappa
-    return _genera_mappa(extraction, provider, store, corsa_id, escluse=escluse, scope=scope, annullamento=annullamento)
+    return _genera_mappa(extraction, provider, store, corsa_id, escluse=escluse, scope=scope, annullamento=annullamento, **kwargs)
 
 
 def trascrivi_con_tetto(store, durata_secondi: float, chiama, scope: str = 'local', **kwargs):

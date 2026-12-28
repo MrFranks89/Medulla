@@ -163,6 +163,18 @@ async function setupAdminMocks(page: Page, opts: { isAdmin: boolean; piano: 'bas
       await fulfillJson(route, { deleted: true, idempotent: false, user_id: 'u-alice', job: { stato: 'completed' } });
       return;
     }
+    if (p === '/admin/email-status') {
+      if (!isAdmin) return fulfillJson(route, { detail: { code: 'ADMIN_REQUIRED' } }, 403);
+      return fulfillJson(route, {
+        provider: 'noop',
+        config_complete: false,
+        operational: false,
+        missing_env_vars: ['EMAIL_PROVIDER'],
+        last_error: null,
+        outbox_counts: { pending: 0, retry_wait: 0, failed: 0, sent: 0 },
+        historical_queue_auto_resend: false,
+      });
+    }
     if (p === '/admin/storage-legacy/config-check') {
       if (!isAdmin) return fulfillJson(route, { detail: { code: 'ADMIN_REQUIRED' } }, 403);
       return fulfillJson(route, {
