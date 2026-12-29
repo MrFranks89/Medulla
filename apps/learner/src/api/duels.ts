@@ -62,7 +62,7 @@ export async function getDuels(
   if (!r.ok) {
     throw new Error(apiErrorMessage(data, 'Impossibile recuperare i duelli.'));
   }
-  const items = Array.isArray(data) ? data : (data.items || []);
+  const items = Array.isArray(data) ? data : (data.duelli || data.items || []);
   return items.map((item: unknown) => DuelloVistaSchema.parse(item));
 }
 

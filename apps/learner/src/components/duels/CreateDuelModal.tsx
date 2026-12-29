@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Modal,
   StyleSheet,
@@ -23,20 +23,23 @@ export function CreateDuelModal({
   const C = usePalette(), { dark } = useTheme();
   const primaryColor = C.indigoLight || '#4f46e5';
 
-  const [selectedCourseId, setSelectedCourseId] = useState<string>(
-    courses[0]?.extraction_id || '',
-  );
+  const [selectedCourseId, setSelectedCourseId] = useState<string>(courses[0]?.extraction_id || '');
   const [questionCount, setQuestionCount] = useState<number>(10);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [createdCode, setCreatedCode] = useState<string | null>(null);
-  const [createdDuelId, setCreatedDuelId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!courses.length) { setSelectedCourseId(''); return; }
+    if (!courses.some((c) => c.extraction_id === selectedCourseId)) {
+      setSelectedCourseId(courses[0].extraction_id);
+    }
+  }, [courses, visible, selectedCourseId]);
 
   const handleReset = () => {
     setError(null);
     setCreatedCode(null);
-    setCreatedDuelId(null);
     setCopied(false);
     setLoading(false);
     onClose();
@@ -55,7 +58,6 @@ export function CreateDuelModal({
         n_domande: questionCount,
       });
       setCreatedCode(res.codice_invito);
-      setCreatedDuelId(res.duello_id);
       onDuelCreated(res.duello_id, res.codice_invito);
     } catch (e: any) {
       setError(e.message || 'Impossibile creare il duello.');

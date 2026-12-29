@@ -3,6 +3,7 @@ import {
   Modal,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
   ActivityIndicator,
@@ -14,14 +15,19 @@ import { DUELS_MICROCOPY } from './microcopy';
 export function DuelInvitePreviewModal({
   visible,
   inviteData,
+  code = '',
   loading = false,
+  error = null,
+  onChangeCode,
+  onLookupCode,
   onClose,
   onAccept,
 }: DuelInvitePreviewModalProps) {
   const C = usePalette(), { dark } = useTheme();
   const primaryColor = C.indigoLight || '#4f46e5';
 
-  if (!inviteData) return null;
+  if (!visible) return null;
+  if (!inviteData && !onLookupCode) return null;
 
   return (
     <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
@@ -29,7 +35,7 @@ export function DuelInvitePreviewModal({
         <View style={[styles.container, dark && { backgroundColor: C.surfaceDark, borderColor: C.border }]}>
           <View style={styles.header}>
             <Text style={[styles.headerTitle, dark && { color: C.text }]}>
-              {DUELS_MICROCOPY['invite.title']}
+              {inviteData ? DUELS_MICROCOPY['invite.title'] : 'Inserisci codice duello'}
             </Text>
             <TouchableOpacity
               onPress={onClose}
@@ -42,63 +48,106 @@ export function DuelInvitePreviewModal({
           </View>
 
           <View style={styles.body}>
-            <View style={styles.iconBox}>
-              <Text style={styles.icon}>🎯</Text>
-            </View>
-
-            <View style={styles.infoCard}>
-              <View style={styles.infoRow}>
-                <Text style={[styles.infoLabel, dark && { color: C.textMuted }]}>
-                  {DUELS_MICROCOPY['invite.creatorLabel']}
-                </Text>
-                <Text style={[styles.infoValue, dark && { color: C.text }]}>
-                  {inviteData.creatore_nome}
-                </Text>
+            {!!error && (
+              <View style={styles.errorBox}>
+                <Text style={styles.errorText}>{error}</Text>
               </View>
+            )}
 
-              <View style={styles.infoRow}>
-                <Text style={[styles.infoLabel, dark && { color: C.textMuted }]}>
-                  {DUELS_MICROCOPY['invite.courseLabel']}
+            {!inviteData ? (
+              <View style={styles.lookupBox}>
+                <Text style={[styles.noticeText, dark && { color: C.textMuted }]}>
+                  Inserisci il codice ricevuto (es. DUE-XXXXXXXX) per vedere i dettagli della sfida e accettarla.
                 </Text>
-                <Text style={[styles.infoValue, dark && { color: C.text }]}>
-                  {inviteData.titolo_corso}
-                </Text>
+                <TextInput
+                  accessibilityLabel="Codice invito duello"
+                  placeholder="DUE-XXXXXXXX"
+                  placeholderTextColor={dark ? '#94a3b8' : '#64748b'}
+                  value={code}
+                  onChangeText={(val) => onChangeCode?.(val)}
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  editable={!loading}
+                  style={[
+                    styles.codeInput,
+                    dark && { backgroundColor: C.surfaceHover, color: C.text, borderColor: C.border },
+                  ]}
+                />
+                <TouchableOpacity
+                  style={[styles.primaryBtn, { backgroundColor: primaryColor }]}
+                  onPress={() => onLookupCode?.(code)}
+                  disabled={loading}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cerca invito duello"
+                >
+                  {loading ? (
+                    <ActivityIndicator color="#ffffff" />
+                  ) : (
+                    <Text style={styles.primaryBtnText}>Cerca sfida</Text>
+                  )}
+                </TouchableOpacity>
               </View>
+            ) : (
+              <>
+                <View style={styles.iconBox}>
+                  <Text style={styles.icon}>🎯</Text>
+                </View>
 
-              <View style={styles.infoRow}>
-                <Text style={[styles.infoLabel, dark && { color: C.textMuted }]}>Domande</Text>
-                <Text style={[styles.infoValue, dark && { color: C.text }]}>
-                  {inviteData.n_domande} domande
-                </Text>
-              </View>
+                <View style={[styles.infoCard, dark && { backgroundColor: C.surfaceHover, borderColor: C.border }]}>
+                  <View style={styles.infoRow}>
+                    <Text style={[styles.infoLabel, dark && { color: C.textMuted }]}>
+                      {DUELS_MICROCOPY['invite.creatorLabel']}
+                    </Text>
+                    <Text style={[styles.infoValue, dark && { color: C.text }]}>
+                      {inviteData.creatore_nome}
+                    </Text>
+                  </View>
 
-              <View style={styles.infoRow}>
-                <Text style={[styles.infoLabel, dark && { color: C.textMuted }]}>Scadenza</Text>
-                <Text style={[styles.infoValue, dark && { color: C.text }]}>
-                  {new Date(inviteData.scade_il).toLocaleDateString()}
-                </Text>
-              </View>
-            </View>
+                  <View style={styles.infoRow}>
+                    <Text style={[styles.infoLabel, dark && { color: C.textMuted }]}>
+                      {DUELS_MICROCOPY['invite.courseLabel']}
+                    </Text>
+                    <Text style={[styles.infoValue, dark && { color: C.text }]}>
+                      {inviteData.titolo_corso}
+                    </Text>
+                  </View>
 
-            <View style={[styles.noticeBox, dark && { backgroundColor: C.surfaceHover }]}>
-              <Text style={[styles.noticeText, dark && { color: C.textMuted }]}>
-                {DUELS_MICROCOPY['invite.noSolutionsNote']}
-              </Text>
-            </View>
+                  <View style={styles.infoRow}>
+                    <Text style={[styles.infoLabel, dark && { color: C.textMuted }]}>Domande</Text>
+                    <Text style={[styles.infoValue, dark && { color: C.text }]}>
+                      {inviteData.n_domande} domande
+                    </Text>
+                  </View>
 
-            <TouchableOpacity
-              style={[styles.primaryBtn, { backgroundColor: primaryColor }]}
-              onPress={() => onAccept(inviteData.duello_id, '')}
-              disabled={loading}
-              accessibilityRole="button"
-              accessibilityLabel="Accetta sfida ed entra nel duello"
-            >
-              {loading ? (
-                <ActivityIndicator color="#ffffff" />
-              ) : (
-                <Text style={styles.primaryBtnText}>{DUELS_MICROCOPY['invite.ctaAccept']}</Text>
-              )}
-            </TouchableOpacity>
+                  <View style={styles.infoRow}>
+                    <Text style={[styles.infoLabel, dark && { color: C.textMuted }]}>Scadenza</Text>
+                    <Text style={[styles.infoValue, dark && { color: C.text }]}>
+                      {new Date(inviteData.scade_il).toLocaleDateString()}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={[styles.noticeBox, dark && { backgroundColor: C.surfaceHover }]}>
+                  <Text style={[styles.noticeText, dark && { color: C.textMuted }]}>
+                    {DUELS_MICROCOPY['invite.noSolutionsNote']}
+                  </Text>
+                </View>
+
+                <TouchableOpacity
+                  style={[styles.primaryBtn, { backgroundColor: primaryColor }]}
+                  onPress={() => onAccept(inviteData.duello_id, code)}
+                  disabled={loading}
+                  accessibilityRole="button"
+                  accessibilityLabel="Accetta sfida ed entra nel duello"
+                >
+                  {loading ? (
+                    <ActivityIndicator color="#ffffff" />
+                  ) : (
+                    <Text style={styles.primaryBtnText}>{DUELS_MICROCOPY['invite.ctaAccept']}</Text>
+                  )}
+                </TouchableOpacity>
+              </>
+            )}
           </View>
         </View>
       </View>
@@ -211,4 +260,27 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '600',
   },
+  lookupBox: { width: '100%', gap: 12 },
+  codeInput: {
+    height: 46,
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: 1.5,
+    textAlign: 'center',
+    color: '#111827',
+    backgroundColor: '#f9fafb',
+  },
+  errorBox: {
+    width: '100%',
+    backgroundColor: '#fee2e2',
+    borderWidth: 1,
+    borderColor: '#fca5a5',
+    borderRadius: 8,
+    padding: 10,
+  },
+  errorText: { color: '#991b1b', fontSize: 13, textAlign: 'center' },
 });

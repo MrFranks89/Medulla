@@ -16,10 +16,13 @@ type FilterTab = 'all' | 'in_attesa' | 'aperto' | 'completato';
 export function DuelsHubCard({
   duelli,
   loading = false,
+  actionError = null,
+  cancellingDuelId = null,
   onRefresh,
   onCreateDuel,
   onEnterInviteCode,
   onOpenDuel,
+  onCancelDuel,
 }: DuelsHubCardProps) {
   const C = usePalette(), { dark } = useTheme();
   const primaryColor = C.indigoLight || '#4f46e5';
@@ -81,6 +84,11 @@ export function DuelsHubCard({
       </View>
 
       {/* FILTRI TABS */}
+      {!!actionError && (
+        <View style={styles.errorBox}>
+          <Text style={styles.errorText}>{actionError}</Text>
+        </View>
+      )}
       <View style={styles.tabBar}>
         {(['all', 'in_attesa', 'aperto', 'completato'] as FilterTab[]).map((tab) => {
           const isActive = activeTab === tab;
@@ -169,6 +177,20 @@ export function DuelsHubCard({
                     <Text style={styles.codeLabel}>Codice invito:</Text>
                     <Text style={[styles.codeValue, { color: primaryColor }]}>{duello.codice_invito}</Text>
                   </View>
+                )}
+
+                {onCancelDuel && duello.ruolo === 'creatore' && duello.stato === 'in_attesa' && (
+                  <TouchableOpacity
+                    style={styles.cancelRowBtn}
+                    disabled={cancellingDuelId === duello.duello_id}
+                    onPress={() => onCancelDuel(duello.duello_id)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Annulla sfida su ${duello.titolo_corso}`}
+                  >
+                    <Text style={styles.cancelRowText}>
+                      {cancellingDuelId === duello.duello_id ? 'Annullamento…' : 'Annulla sfida'}
+                    </Text>
+                  </TouchableOpacity>
                 )}
               </TouchableOpacity>
             );
@@ -335,4 +357,23 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 1,
   },
+  errorBox: {
+    backgroundColor: '#fee2e2',
+    borderWidth: 1,
+    borderColor: '#fca5a5',
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 12,
+  },
+  errorText: { color: '#991b1b', fontSize: 13 },
+  cancelRowBtn: {
+    marginTop: 6,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    alignSelf: 'flex-start',
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#fca5a5',
+  },
+  cancelRowText: { color: '#b91c1c', fontSize: 12, fontWeight: '600' },
 });

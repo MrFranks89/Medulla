@@ -26,6 +26,7 @@ import {
 } from '../components/duels';
 import { type ProfileTab } from '../state/navigation';
 import { useAuthConfig } from '../state/AuthConfigContext';
+import { useDuelsState } from '../state/useDuelsState';
 import { AccountStatusCard, profileNetworkStyles as styles } from './ProfileNetworkStyles';
 
 export interface ProfileNetworkScreenProps {
@@ -55,10 +56,6 @@ export function ProfileNetworkScreen({
   const [showAuth, setShowAuth] = useState(false);
   const [showProInfo, setShowProInfo] = useState(false);
   const [showRedeem, setShowRedeem] = useState(false);
-  const [showCreateDuel, setShowCreateDuel] = useState(false);
-  const [invitePreviewCode, setInvitePreviewCode] = useState<string | null>(null);
-  const [activePlayDuelId, setActivePlayDuelId] = useState<string | null>(null);
-  const [selectedResultDuel, setSelectedResultDuel] = useState<DuelloVista | null>(null);
 
   useEffect(() => {
     if (!authRequired) setActiveTab('profile');
@@ -126,6 +123,11 @@ export function ProfileNetworkScreen({
       utente?.piano_effettivo === 'ultra' ||
       utente?.is_admin === true);
   const loading = accountState === 'loading';
+  const duelsState = useDuelsState({
+    isAuthenticated: isAuthenticatedUser,
+    isPro,
+    onRefreshDuels: ricaricaDati,
+  });
 
   return (
     <View style={styles.container}>
@@ -287,26 +289,33 @@ export function ProfileNetworkScreen({
           ) : isPro ? (
             <DuelsHubCard
               duelli={duelli}
-              onOpenDuel={(d) => {
-                if (d.stato === 'completato' || d.la_mia_giocata === 'consegnata') {
-                  setSelectedResultDuel(d);
-                } else {
-                  setActivePlayDuelId(d.duello_id);
-                }
-              }}
-              onCreateDuel={() => setShowCreateDuel(true)}
-              onEnterInviteCode={() => setInvitePreviewCode('')}
+              actionError={duelsState.hubError}
+              cancellingDuelId={duelsState.cancellingDuelId}
+              onOpenDuel={duelsState.openDuel}
+              onCreateDuel={duelsState.openCreateDuel}
+              onEnterInviteCode={duelsState.openInviteModal}
+              onCancelDuel={duelsState.cancelExistingDuel}
             />
           ) : (
-            <ProDuelGuardCard
-              onUpgradePro={() => {
-                if (accountState === 'unauthenticated') {
-                  setShowAuth(true);
-                } else {
-                  setShowProInfo(true);
-                }
-              }}
-            />
+            <>
+              <ProDuelGuardCard
+                onUpgradePro={() => {
+                  if (accountState === 'unauthenticated') {
+                    setShowAuth(true);
+                  } else {
+                    setShowProInfo(true);
+                  }
+                }}
+              />
+              {isAuthenticatedUser && (
+                <DuelsHubCard
+                  duelli={duelli}
+                  actionError={duelsState.hubError}
+                  onOpenDuel={duelsState.openDuel}
+                  onEnterInviteCode={duelsState.openInviteModal}
+                />
+              )}
+            </>
           ))}
       </ScrollView>
 
@@ -336,43 +345,44 @@ export function ProfileNetworkScreen({
       />
 
       <CreateDuelModal
-        visible={showCreateDuel}
-        courses={[]}
-        onClose={() => setShowCreateDuel(false)}
-        onDuelCreated={async () => {
-          setShowCreateDuel(false);
-          await ricaricaDati();
-        }}
+        visible={duelsState.showCreateDuel}
+        courses={duelsState.courses}
+        onClose={duelsState.closeCreateDuel}
+        onDuelCreated={duelsState.handleDuelCreated}
       />
 
       <DuelInvitePreviewModal
-        visible={invitePreviewCode !== null}
-        inviteData={null}
-        onClose={() => setInvitePreviewCode(null)}
-        onAccept={async () => {
-          setInvitePreviewCode(null);
-          await ricaricaDati();
-        }}
+        visible={duelsState.inviteModalOpen}
+        inviteData={duelsState.inviteData}
+        code={duelsState.inviteCode}
+        loading={duelsState.inviteLoading}
+        error={duelsState.inviteError}
+        onChangeCode={duelsState.setInviteCode}
+        onLookupCode={duelsState.lookupInvite}
+        onClose={duelsState.closeInviteModal}
+        onAccept={duelsState.acceptInvite}
       />
 
       <DuelPlayModal
-        visible={!!activePlayDuelId}
-        duelloId={activePlayDuelId || ''}
-        titoloCorso="Duello di Studio"
-        playData={null}
-        onClose={() => setActivePlayDuelId(null)}
-        onSubmit={async () => {
-          setActivePlayDuelId(null);
-          await ricaricaDati();
-          return { corrette: 0, tempo_totale_ms: 0, duello_chiuso: false };
-        }}
+        visible={!!duelsState.activePlayDuel}
+        duelloId={duelsState.activePlayDuel?.duello_id || ''}
+        titoloCorso={duelsState.activePlayDuel?.titolo_corso || 'Duello di Studio'}
+        playData={duelsState.playData}
+        loading={duelsState.playLoading}
+        loadError={duelsState.playError}
+        onClose={duelsState.closePlayModal}
+        onSubmit={duelsState.submitActiveDuel}
       />
 
       <DuelResultModal
-        visible={!!selectedResultDuel}
-        duello={selectedResultDuel}
-        resultData={null}
-        onClose={() => setSelectedResultDuel(null)}
+        visible={!!duelsState.selectedResultDuel}
+        duello={duelsState.selectedResultDuel}
+        resultData={duelsState.resultData}
+        currentUserId={utente?.user_id}
+        loading={duelsState.resultLoading}
+        error={duelsState.resultError}
+        onCancelDuel={duelsState.cancelExistingDuel}
+        onClose={duelsState.closeResultModal}
       />
     </View>
   );
