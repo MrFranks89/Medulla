@@ -55,11 +55,27 @@ afterEach(() => {
 
 function server() {
   let salvati = 0;
+  let seq = 0;
   const generazioni: unknown[] = [];
   const fetch = jest.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith('/generation/config')) return risposta(200, configurazione);
     if (url.includes('/generation-estimate'))
       return risposta(200, salvati ? stima(2, 2, '0.05') : stima(4, 0, '0.10'));
+    if (url.includes('/active-job')) return risposta(200, { active: false, job: null });
+    if (url.endsWith('/generate-jobs')) {
+      generazioni.push(JSON.parse(String(init?.body)));
+      salvati = 2;
+      seq += 1;
+      return risposta(202, {
+        jobId: `job-fail-${seq}`,
+        jobKind: 'course',
+        extractionId: estrazione.id,
+        status: 'failed',
+        progress: { completed: 2, total: 4 },
+        savedChunks: 2,
+        error: { code: 'provider_error', message: 'Errore AI controllato' },
+      });
+    }
     if (url.endsWith('/generate')) {
       generazioni.push(JSON.parse(String(init?.body)));
       salvati = 2;

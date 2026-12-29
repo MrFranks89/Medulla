@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { View, Text, TextInput, Switch, StyleSheet, Pressable, ActivityIndicator } from 'react-native';
 import {
-  generationConfig, generationEstimate, generateDraft, cancelGeneration,
+  generationConfig, generationEstimate, generateDraft, cancelGeneration, startGenerationJob,
   type GenerationConfig, type GenerationEstimate, type Draft, type DraftUsage,
 } from '../api/generation';
 import { ErroreGenerazione, type AttesaRipresa, type BlocchiSalvati } from '../api/errors';
@@ -94,7 +94,7 @@ export function GenerationPanel({
   const nonLette = estimate?.unreadPages ?? [];
   const preventivo = testoPreventivo(estimate);
   const ripresa = statoRipresa(fallita?.ripresa ?? null, estimate);
-  const { activeJob, startLongJob, cancelJob } = useAsyncGenerationJob({
+  const { activeJob, rehydrating, startLongJob, cancelJob } = useAsyncGenerationJob({
     extractionId: extraction.id,
     onCompleted: (draft) => {
       setBusy(false);
@@ -112,7 +112,7 @@ export function GenerationPanel({
       void refresh();
     },
   });
-  const isBusy = busy || !!activeJob;
+  const isBusy = busy || rehydrating || !!activeJob;
   const resumeAt = activeJob?.resumeAt ?? estimate?.resumeAt ?? fallita?.attesa?.resumeAt ?? null;
   const secondiAttesa = secondiAttesaResidui(resumeAt, adessoMs);
   const alive = useRef(true);
@@ -178,7 +178,7 @@ export function GenerationPanel({
 
   function generate(ricomincia = false) {
     if (isBusy) return;
-    if (estimate?.isLongJob) {
+    if (typeof startGenerationJob === 'function') {
       setBusy(true); setError(''); setFallita(null); setConflittoServer(false);
       void startLongJob({
         title, acknowledgeWarnings: ack, excludePages: escluseRef.current, restart: ricomincia,
@@ -276,7 +276,7 @@ export function GenerationPanel({
           <Notice error text={testoPagineNonLette(nonLette)} />
           <Button
             label="Escludi queste pagine e continua"
-            disabled={busy}
+            disabled={isBusy}
             onPress={() => cambiaEsclusione([...escluse, ...nonLette])}
           />
         </>
@@ -288,7 +288,7 @@ export function GenerationPanel({
           <Button
             label="Annulla esclusione"
             secondary
-            disabled={busy}
+            disabled={isBusy}
             onPress={() => cambiaEsclusione([])}
           />
         </>
@@ -306,7 +306,7 @@ export function GenerationPanel({
           style={s.input}
           value={title}
           onChangeText={setTitle}
-          editable={!busy}
+          editable={!isBusy}
           placeholder="Es. Corso di Formazione Generale"
           placeholderTextColor={dark ? C.textVeryDim : colors.muted}
         />
@@ -317,7 +317,7 @@ export function GenerationPanel({
           accessibilityLabel="Ho verificato il testo estratto e gli avvisi"
           value={ack}
           onValueChange={setAck}
-          disabled={busy}
+          disabled={isBusy}
         />
         <Text style={s.body}>Ho verificato il testo estratto e gli avvisi</Text>
       </View>

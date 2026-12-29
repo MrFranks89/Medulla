@@ -28,7 +28,7 @@ export function ConceptTreeSection({
   const [failedResumeAt, setFailedResumeAt] = useState<string | null>(null);
   const [adessoMs, setAdessoMs] = useState(() => Date.now());
 
-  const { activeJob, startConceptJob, cancelJob } = useAsyncGenerationJob({
+  const { activeJob, rehydrating, startConceptJob, cancelJob } = useAsyncGenerationJob({
     extractionId,
     jobKind: 'concept_tree',
     onConceptTreeCompleted: (tree) => {
@@ -50,7 +50,7 @@ export function ConceptTreeSection({
     },
   });
 
-  const conceptBusy = starting || !!activeJob;
+  const conceptBusy = starting || rehydrating || !!activeJob;
   const resumeAt = activeJob?.resumeAt ?? failedResumeAt ?? null;
   const secondiAttesa = secondiAttesaResidui(resumeAt, adessoMs);
 
