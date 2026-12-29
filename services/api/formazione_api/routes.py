@@ -103,6 +103,8 @@ async def upload(request: Request, file: UploadFile = File(...)):
             tmp_path = Path(tf.name)
 
         kind, count = inspect_document(tmp_path, filename)
+        from .upload_ocr_guard import verifica_ocr_upload
+        verifica_ocr_upload(tmp_path, kind, count or 0)
         chapters = extract_outline(tmp_path, count) if kind == 'pdf' else []
         has_digital = has_digital_text(tmp_path, count) if kind == 'pdf' else (False if kind in ('image', 'audio') else True)
         result = {
@@ -297,9 +299,12 @@ def extract(identifier: str, body: ExtractionRequest, request: Request):
         except MonthlyQuotaReached as limit_err:
             raise HTTPException(403, detail=limit_err.to_payload()) from limit_err
 
-    def _compensa_quota_pro() -> None:
-        if quota_nuova and not estrazione_salvata and not pol.upload_consuma_corso:
-            annulla_quota_upload_fallito(base_dir, utente, resource_id=identifier)
+    def _compensa_quota(causa_server: bool = False) -> None:
+        from .upload_ocr_guard import compensa_quota_estrazione_fallita
+        compensa_quota_estrazione_fallita(
+            base_dir=base_dir, utente=utente, pol=pol, store=store, identifier=identifier,
+            quota_nuova=quota_nuova, estrazione_salvata=estrazione_salvata, causa_server=causa_server,
+        )
 
     try:
         source_path = store.materialize_path(identifier, 'source')
@@ -325,15 +330,17 @@ def extract(identifier: str, body: ExtractionRequest, request: Request):
             )
         elif engine == 'native':
             blocks, warnings, status = native_extract(source_path, document['kind'], start, end, pages=pages)
-            from .ocr_automatico import filtra_avvisi_nativi, ocr_automatico_attivo
+            from .ocr_automatico import filtra_avvisi_nativi, ocr_automatico_attivo, ocr_capabilities
+            from .pagine_non_lette import pagine_non_lette
             if ocr_automatico_attivo():
-                from .pagine_non_lette import pagine_non_lette
                 if pagine_non_lette(warnings):
                     from .docling_adapter import docling_extract
                     blocks, warnings, status = docling_extract(source_path, document['kind'], start, end)
                     engine = 'docling'
                 else:
                     warnings = filtra_avvisi_nativi(warnings)
+            elif not blocks and pagine_non_lette(warnings) and not ocr_capabilities().get('ocrAvailable'):
+                raise RuntimeError('Le pagine selezionate sono scansioni senza testo digitale e il servizio OCR non è disponibile.')
         else:
             from .docling_adapter import docling_extract
             blocks, warnings, status = docling_extract(source_path, document['kind'], start, end)
@@ -366,21 +373,21 @@ def extract(identifier: str, body: ExtractionRequest, request: Request):
             salva_corso_utente(base_dir, utente.user_id, extraction_id, pol.piano, stato='attivo', tipo='estrazione')
         return result
     except SpesaRifiuto as rifiuto:
-        _compensa_quota_pro()
+        _compensa_quota(causa_server=True)
         detail = {'code': rifiuto.code, 'message': str(rifiuto)}
         if getattr(rifiuto, 'scope', None):
             detail['scope'] = rifiuto.scope
         raise HTTPException(rifiuto.status, detail) from rifiuto
     except GenerationError as error:
-        _compensa_quota_pro()
+        _compensa_quota(causa_server=(error.code == 'not_configured'))
         status_code = 503 if error.code == 'not_configured' else 422
         raise HTTPException(status_code, {'code': error.code, 'message': str(error)}) from error
     except RuntimeError as error:
-        _compensa_quota_pro()
+        _compensa_quota(causa_server=True)
         logger.warning('Extraction unavailable: %s', type(error).__name__)
         raise HTTPException(503, str(error)) from error
     except Exception as error:
-        _compensa_quota_pro()
+        _compensa_quota(causa_server=True)
         logger.error('Extraction failed: %s', type(error).__name__)
         raise HTTPException(422, 'Estrazione non riuscita; verificare il documento.') from error
 

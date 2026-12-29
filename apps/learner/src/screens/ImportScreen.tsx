@@ -342,7 +342,9 @@ export function ImportScreen({
               onPress={pick}
               disabled={busy || isQuotaExhausted}
             />
-            <FotoPicker onPick={accetta} onError={setError} disabled={busy || isQuotaExhausted} />
+            {ocrAvailable && (
+              <FotoPicker onPick={accetta} onError={setError} disabled={busy || isQuotaExhausted} />
+            )}
             <AudioPicker onPick={accetta} onError={setError} disabled={busy || isQuotaExhausted} />
             {document && <UploadedDocCard document={document} onDelete={handleDelete} disabled={busy} />}
           </Card>
