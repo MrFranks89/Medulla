@@ -12,6 +12,7 @@ export function GenerationStatusBanner({
   secondiAttesa,
   ripresa,
   progresso,
+  jobStatus,
   conflittoServer,
   onTerminateAndStart,
   onDismissConflict,
@@ -22,6 +23,7 @@ export function GenerationStatusBanner({
   secondiAttesa: number;
   ripresa: BlocchiSalvati | null;
   progresso?: { completed: number; total: number } | null;
+  jobStatus?: string | null;
   conflittoServer: boolean;
   onTerminateAndStart: () => void;
   onDismissConflict: () => void;
@@ -31,7 +33,10 @@ export function GenerationStatusBanner({
     <>
       {!!error && <Notice text={error} error />}
       {!!fallitaMessaggio && <Notice text={fallitaMessaggio} error />}
-      {!!progresso && progresso.total > 0 && (
+      {jobStatus === 'queued' && (
+        <Notice text="In coda: un'altra generazione è in corso, la tua partirà automaticamente appena si libera il posto." />
+      )}
+      {jobStatus !== 'queued' && !!progresso && progresso.total > 0 && (
         <Notice text={`Avanzamento: blocco ${progresso.completed} di ${progresso.total}.`} />
       )}
       {secondiAttesa > 0 && <Notice text={testoAttesaRipresa(resumeAt, secondiAttesa)} />}

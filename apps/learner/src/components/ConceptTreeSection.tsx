@@ -86,9 +86,11 @@ export function ConceptTreeSection({
   const buttonLabel =
     secondiAttesa > 0
       ? `Attendi ${secondiAttesa}s prima di riprendere`
-      : conceptBusy
-        ? 'Generazione mappa in corso…'
-        : "Genera Mappa Concettuale con l'AI";
+      : activeJob?.status === 'queued'
+        ? 'In coda…'
+        : conceptBusy
+          ? 'Generazione mappa in corso…'
+          : "Genera Mappa Concettuale con l'AI";
 
   return (
     <View
@@ -122,7 +124,10 @@ export function ConceptTreeSection({
           />
         )}
       </View>
-      {!!activeJob && activeJob.progress.total > 0 && (
+      {activeJob?.status === 'queued' && (
+        <Notice text="In coda: la mappa concettuale partirà automaticamente appena si libera il posto." />
+      )}
+      {!!activeJob && activeJob.status !== 'queued' && activeJob.progress.total > 0 && (
         <Notice
           text={`Avanzamento mappa: blocco ${activeJob.progress.completed} di ${activeJob.progress.total}.`}
         />

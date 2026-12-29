@@ -328,7 +328,7 @@ export function GenerationPanel({
         resumeAt={resumeAt}
         secondiAttesa={secondiAttesa}
         ripresa={ripresa}
-        progresso={activeJob?.progress ?? null}
+        progresso={activeJob?.progress ?? null} jobStatus={activeJob?.status ?? null}
         conflittoServer={conflittoServer}
         onTerminateAndStart={() => { setConflittoServer(false); void cancelGeneration(extraction.id).then(() => generate()); }}
         onDismissConflict={() => setConflittoServer(false)}
