@@ -1,4 +1,5 @@
 """Tetto di spesa e gestione del budget per l'estrazione della mappa concettuale."""
+from contextlib import ExitStack
 import hashlib
 import json
 from decimal import Decimal
@@ -6,6 +7,11 @@ from types import SimpleNamespace
 
 from .generation.causa import oscura
 from .generation.chunks import Chunk, plan_chunks
+from .generation.coordinatore import (
+    GenerationLeaseConflict,
+    acquisisci_lease_generazione,
+    get_max_concurrent_jobs,
+)
 from .generation.concept import (
     ConceptMergePlan,
     ConceptTreeDraft,
@@ -161,6 +167,7 @@ def genera_mappa_con_tetto(
     corsa_id: str,
     escluse=(),
     scope: str = 'local',
+    user_id: str | None = None,
     annullamento=None,
     on_progress=None,
     on_waiting_retry=None,
@@ -168,14 +175,29 @@ def genera_mappa_con_tetto(
     clock_fn=None,
     jitter_fn=None,
 ) -> dict:
-    """Generazione della mappa concettuale con preventivo, limiti e registro."""
+    """Generazione della mappa concettuale con preventivo, lease DB, limiti e registro."""
     stima = valuta_mappa(extraction, provider, store, escluse=escluse, scope=scope)
     decidi(stima, store, scope=scope)
 
-    if not GENERAZIONE_IN_CORSO.acquire(blocking=False):
+    if GENERAZIONE_IN_CORSO.locked():
         raise SpesaRifiuto('generation_in_progress', "Un'altra generazione è in corso: attendere che finisca.", 409)
 
-    try:
+    db_target = getattr(store, 'base_root', getattr(store, 'root', None))
+    uid = user_id or (scope.split(':', 1)[1] if scope.startswith('user:') else 'local')
+    ext_id = str(extraction.get('id') or corsa_id)
+
+    with ExitStack() as stack:
+        try:
+            lease = stack.enter_context(
+                acquisisci_lease_generazione(db_target, user_id=uid, extraction_id=ext_id)
+            )
+        except GenerationLeaseConflict as err:
+            raise SpesaRifiuto(err.code, str(err), 409) from err
+        if get_max_concurrent_jobs() == 1:
+            if not GENERAZIONE_IN_CORSO.acquire(blocking=False):
+                raise SpesaRifiuto('generation_in_progress', "Un'altra generazione è in corso: attendere che finisca.", 409)
+            stack.callback(GENERAZIONE_IN_CORSO.release)
+
         limiti_decisi = decidi(stima, store, scope=scope)
         reg = registro(store, scope=scope)
         corsa = dict(
@@ -241,6 +263,7 @@ def genera_mappa_con_tetto(
                 extraction_id=extraction.get('id', ''),
                 store=store,
                 annullamento=annullamento,
+                verifica_lease=lease.is_lost,
                 on_progress=on_progress,
                 on_waiting_retry=on_waiting_retry,
                 sleep_fn=sleep_fn,
@@ -280,5 +303,3 @@ def genera_mappa_con_tetto(
             'complete': risultato['complete'],
             'warnings': risultato['warnings'],
         }
-    finally:
-        GENERAZIONE_IN_CORSO.release()

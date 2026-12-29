@@ -338,7 +338,7 @@ def concept_tree(identifier: str, request: Request, body: ConceptTreeRequest | N
     pulisci(key_annullo)
     try:
         esito = genera_mappa_con_tetto(extraction, provider, store, corsa_id=corsa_id, escluse=exclude_pages, scope=scope,
-                                       annullamento=lambda: chiesto(key_annullo))
+                                       user_id=user_id, annullamento=lambda: chiesto(key_annullo))
     except SpesaRifiuto as rifiuto:
         detail = {'code': rifiuto.code, 'message': str(rifiuto)}
         if getattr(rifiuto, 'scope', None):

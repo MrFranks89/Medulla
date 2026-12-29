@@ -198,21 +198,24 @@ def ottieni_job_attivo(
     return ottieni_job(db_target, row["job_id"], user_id=user_id)
 
 
-def completa_job(db_target: Path | str | None, job_id: str, *, draft_id: str, blocchi_totali: int) -> None:
+def completa_job(db_target: Path | str | None, job_id: str, *, draft_id: str, blocchi_totali: int) -> bool:
+    """Completa il job solo se è ancora in stato non terminale (mai da failed/cancelled/completed)."""
     now_iso = datetime.now(timezone.utc).isoformat()
     conn = _apri_e_assicura(db_target)
     try:
         with db_transaction(conn):
-            conn.execute(
+            cur = conn.execute(
                 """
                 UPDATE draft_jobs
                 SET stato = 'completed', draft_id = ?, blocchi_completati = ?,
                     blocchi_totali = ?, saved_chunks = ?, errore_code = NULL,
-                    errore_message = NULL, aggiornato_il = ?, completato_il = ?
-                WHERE job_id = ?
+                    errore_message = NULL, retry_after_seconds = NULL, resume_at = NULL,
+                    aggiornato_il = ?, completato_il = ?
+                WHERE job_id = ? AND stato IN ('queued', 'running', 'waiting_retry')
                 """,
                 (draft_id, blocchi_totali, blocchi_totali, blocchi_totali, now_iso, now_iso, job_id),
             )
+            return int(cur.rowcount or 0) == 1
     finally:
         conn.close()
 
@@ -228,21 +231,23 @@ def fallisci_job(
     retry_after_seconds: int | None = None,
     resume_at: str | None = None,
     draft_id: str | None = None,
-) -> None:
+) -> bool:
+    """Porta un job in stato terminale failed/cancelled solo da uno stato non terminale."""
     now_iso = datetime.now(timezone.utc).isoformat()
     conn = _apri_e_assicura(db_target)
     try:
         with db_transaction(conn):
-            conn.execute(
+            cur = conn.execute(
                 """
                 UPDATE draft_jobs
                 SET stato = ?, errore_code = ?, errore_message = ?, saved_chunks = ?,
                     retry_after_seconds = ?, resume_at = ?,
                     draft_id = COALESCE(?, draft_id), aggiornato_il = ?
-                WHERE job_id = ?
+                WHERE job_id = ? AND stato IN ('queued', 'running', 'waiting_retry')
                 """,
                 (stato, code, message, saved_chunks, retry_after_seconds, resume_at, draft_id, now_iso, job_id),
             )
+            return int(cur.rowcount or 0) == 1
     finally:
         conn.close()
 

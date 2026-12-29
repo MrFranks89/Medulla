@@ -6,9 +6,9 @@ import logging
 from pathlib import Path
 import threading
 import uuid
-from typing import Any
+from typing import Any, Callable
 
-from .db import DB_OPERATIONAL_ERRORS, applica_migrazioni, db_transaction, open_db, resolve_db_path
+from .db import DB_OPERATIONAL_ERRORS, applica_migrazioni, db_transaction, get_db_engine, open_db, resolve_db_path
 from .email_adapters import PermanentEmailError, create_email_provider
 from .email_outbox import (
     EmailProvider,
@@ -161,8 +161,11 @@ def process_outbox_worker_tick(
 
     if isinstance(prov, NoopEmailProvider):
         msg = "EMAIL_PROVIDER_NOT_CONFIGURED: invio disabilitato (EMAIL_PROVIDER=noop)."
-        logger.info("email_outbox_worker: skip dispatch (EMAIL_PROVIDER=noop; messaggi lasciati pending).")
-        _annota_pending_non_inviabili(db_target, msg, only_dedup_key=only_dedup_key)
+        if only_dedup_key is None and get_db_engine() == "sqlite" and not resolve_db_path(db_target).exists():
+            return {"claimed": 0, "sent": 0, "retry_wait": 0, "failed": 0}
+        annotated = _annota_pending_non_inviabili(db_target, msg, only_dedup_key=only_dedup_key)
+        if annotated > 0 or only_dedup_key is not None:
+            logger.info("email_outbox_worker: skip dispatch (EMAIL_PROVIDER=noop; messaggi lasciati pending).")
         return {"claimed": 0, "sent": 0, "retry_wait": 0, "failed": 0}
 
     now = _utc(now_utc)
@@ -275,6 +278,7 @@ class EmailOutboxWorker:
         db_target: Path | str | None,
         *,
         provider: EmailProvider | None = None,
+        provider_getter: Callable[[], EmailProvider | None] | None = None,
         poll_interval: float = 15.0,
         lease_seconds: int = 60,
         max_batch: int = 10,
@@ -282,12 +286,17 @@ class EmailOutboxWorker:
     ):
         self.db_target = db_target
         self.provider = provider
+        self.provider_getter = provider_getter
         self.poll_interval = max(0.05, float(poll_interval))
         self.lease_seconds = lease_seconds
         self.max_batch = max_batch
         self.worker_id = worker_id or f"worker-{uuid.uuid4().hex[:10]}"
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+
+    @property
+    def is_running(self) -> bool:
+        return bool(self._thread and self._thread.is_alive() and not self._stop.is_set())
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -303,10 +312,11 @@ class EmailOutboxWorker:
     def _run_loop(self) -> None:
         while not self._stop.is_set():
             try:
+                prov = self.provider_getter() if self.provider_getter is not None else self.provider
                 process_outbox_worker_tick(
                     self.db_target,
                     worker_id=self.worker_id,
-                    provider=self.provider,
+                    provider=prov,
                     lease_seconds=self.lease_seconds,
                     max_batch=self.max_batch,
                 )

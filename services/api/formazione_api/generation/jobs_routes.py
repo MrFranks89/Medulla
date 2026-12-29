@@ -303,6 +303,7 @@ def start_concept_tree_job(
                 corsa_id=job_id,
                 escluse=exclude_pages,
                 scope=scope,
+                user_id=user_id,
                 annullamento=lambda: chiesto(key_annullo),
                 on_progress=_on_map_progress,
                 on_waiting_retry=lambda wait_s, res_at: imposta_waiting_retry_job(

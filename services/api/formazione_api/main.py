@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 import logging
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ from . import ambiente
 from .account.auth import utente_corrente
 from .account.config import is_auth_required, valida_config_avvio
 from .account.db import get_db_engine, inizializza_db, resolve_db_path
+from .account.email_outbox_worker import EmailOutboxWorker
 from .branch_quiz_routes import router as branch_quiz_router
 from .editing_routes import router as editing_router
 from .funzioni import router as funzioni_router
@@ -59,6 +61,19 @@ def get_api_host_port() -> tuple[str, int]:
     return host, int(raw_port)
 
 
+def _email_outbox_poll_interval() -> float:
+    raw = os.environ.get('EMAIL_OUTBOX_POLL_INTERVAL_SECONDS', '15').strip()
+    try:
+        return max(0.05, min(300.0, float(raw)))
+    except ValueError:
+        return 15.0
+
+
+def _email_outbox_worker_enabled() -> bool:
+    raw = os.environ.get('EMAIL_OUTBOX_WORKER_ENABLED', 'true').strip().lower()
+    return raw not in ('0', 'false', 'no', 'off')
+
+
 def create_app(storage_dir=None):
     _configura_logging()
     # Prima di tutto il resto: fornitore, chiavi, modello e limiti di spesa vengono dal file .env
@@ -67,12 +82,31 @@ def create_app(storage_dir=None):
     ambiente.carica(env_file)
     valida_config_avvio()
 
-    app = FastAPI(title='Medulla — API', version='0.1.0')
-    app.state.env_file = env_file
-    # Se None, il webhook risolve il provider corrente tramite create_email_provider() (mai falso 'sent').
-    app.state.email_provider = None
     default_root = Path(__file__).resolve().parents[3] / 'var' / 'api'
     target_storage = storage_dir or os.environ.get('FORMAZIONE_DATA_DIR', default_root)
+
+    @asynccontextmanager
+    async def _lifespan(app_instance: FastAPI):
+        worker: EmailOutboxWorker | None = None
+        if _email_outbox_worker_enabled():
+            worker = EmailOutboxWorker(
+                target_storage,
+                provider_getter=lambda: getattr(app_instance.state, 'email_provider', None),
+                poll_interval=_email_outbox_poll_interval(),
+            )
+            app_instance.state.email_outbox_worker = worker
+            worker.start()
+        try:
+            yield
+        finally:
+            if worker is not None:
+                worker.stop(timeout=5.0)
+
+    app = FastAPI(title='Medulla — API', version='0.1.0', lifespan=_lifespan)
+    app.state.env_file = env_file
+    # Se None, il worker e i flussi risolvono il provider corrente tramite create_email_provider() (mai falso 'sent').
+    app.state.email_provider = None
+    app.state.email_outbox_worker = None
     app.state.store = Store(target_storage)
 
     if is_auth_required() or get_db_engine() in ('mysql', 'postgres') or app.state.store.backend.is_remote:

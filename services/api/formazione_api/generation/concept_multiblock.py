@@ -160,7 +160,7 @@ def _fusione_gerarchica(trees: list[dict], chiama_fusione, fan_in: int = 8) -> d
 def albero_multiblocco(blocks: list[dict], provider, *, chiama_mappa, chiama_fusione,
                        cache: dict | None = None, impronta_comune: str = '',
                        store_root: Path | None = None, extraction_id: str | None = None,
-                       store=None, annullamento=None, on_progress=None,
+                       store=None, annullamento=None, verifica_lease=None, on_progress=None,
                        on_waiting_retry=None, sleep_fn=None, clock_fn=None, jitter_fn=None) -> dict:
     """Estrae l'albero concettuale per tutti i blocchi con orchestrazione MAP + REDUCE.
 
@@ -189,6 +189,11 @@ def albero_multiblocco(blocks: list[dict], provider, *, chiama_mappa, chiama_fus
     complete = True
 
     for chunk in chunks:
+        if verifica_lease is not None and verifica_lease():
+            raise GenerationError(
+                'generation_lease_lost',
+                'Coordinamento generazione mappa perso durante l’elaborazione: riprova per riprendere dai blocchi salvati.',
+            )
         if annullamento is not None and annullamento():
             raise GenerationError('cancelled',
                                   'Generazione della mappa interrotta su richiesta: i blocchi già elaborati restano in cache.')
