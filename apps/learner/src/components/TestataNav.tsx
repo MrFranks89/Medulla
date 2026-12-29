@@ -155,12 +155,6 @@ export function TestataNav({
 
   const secondaryNav = (
     <View style={styles.navGroup}>
-      <NavPillola
-        label="Prova il corso"
-        attiva={screen === 'course' && selected === null}
-        dark={dark}
-        onPress={() => dispatch({ type: 'demo' })}
-      />
       <NavPillola label="Importa corso JSON" dark={dark} onPress={onImportCourse} />
     </View>
   );

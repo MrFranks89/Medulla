@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import ReactTestRenderer, { act } from 'react-test-renderer';
 import { Text } from 'react-native';
 import App from '../../App';
+import { TestataNav } from '../../components/TestataNav';
+import { TemaIniziale } from '../../components/TemaIniziale';
 import { getAuthToken, onAuthLogout } from '../../api/account';
 import { leggiImpostazioni } from '../../api/settings';
 
@@ -79,13 +81,49 @@ describe('Brand Medulla, Indice operativo e navigazione compatta (Ordine 2026-12
     const idxMateriali = uniqueOrdered.indexOf('Materiali');
     const idxCorsi = uniqueOrdered.indexOf('I tuoi corsi');
     const idxGiochi = uniqueOrdered.indexOf('Giochi');
-    const idxProva = uniqueOrdered.indexOf('Prova il corso');
     const idxImporta = uniqueOrdered.indexOf('Importa corso JSON');
 
     expect(idxMateriali).toBeGreaterThanOrEqual(0);
     expect(idxCorsi).toBe(idxMateriali + 1);
     expect(idxGiochi).toBe(idxCorsi + 1);
-    expect(idxProva).toBeGreaterThan(idxGiochi);
-    expect(idxImporta).toBe(idxProva + 1);
+    expect(uniqueOrdered).not.toContain('Prova il corso');
+    expect(idxImporta).toBeGreaterThan(idxGiochi);
+  });
+
+  it('non mostra la pillola Prova il corso neanche su viewport mobile stretto (390px)', async () => {
+    let tree!: ReactTestRenderer.ReactTestRenderer;
+    await act(async () => {
+      tree = ReactTestRenderer.create(
+        <TemaIniziale>
+          <TestataNav
+            dark={false}
+            width={390}
+            screen="import"
+            selected={null}
+            draft={null}
+            dispatch={jest.fn()}
+            onImportCourse={jest.fn()}
+            accountIdentity={{ email: 'utente@medulla.test', displayName: 'Utente Test' }}
+          />
+        </TemaIniziale>,
+      );
+    });
+
+    const navLabels = tree.root
+      .findAll(
+        (node) =>
+          node.props?.accessibilityRole === 'button' &&
+          typeof node.props?.accessibilityLabel === 'string',
+      )
+      .map((p) => p.props.accessibilityLabel as string);
+
+    expect(navLabels).not.toContain('Prova il corso');
+    expect(navLabels).toContain('Indice');
+    expect(navLabels).toContain('Materiali');
+    expect(navLabels).toContain('I tuoi corsi');
+    expect(navLabels).toContain('Giochi');
+    expect(navLabels).toContain('Importa corso JSON');
+    expect(navLabels).toContain('Profilo & Rete');
+    expect(navLabels).toContain('Impostazioni');
   });
 });
