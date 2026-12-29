@@ -297,7 +297,7 @@ test.describe('Medulla E2E essenziali (Desktop & Mobile)', () => {
     let prepareMode: 'ok' | 'error' = 'ok';
     const expectedLink =
       'https://www.francas.it/provasito/formazione/medulla/app/?ref=REF-E2E01&invite=tokE2E999';
-    const expectedMsg = `Marco ti invita a iscriverti a Medulla. Ecco un voucher da 5 euro per te\n\n${expectedLink}`;
+    const expectedMsg = `Marco ti invita a iscriverti a Medulla.\n\n${expectedLink}`;
 
     await page.route('**/referral/invites/prepare', async (route) => {
       if (prepareMode === 'error') {

@@ -8,7 +8,6 @@ import { AuthConfigProvider } from '../../state/AuthConfigContext';
 import { VouchersCard } from '../../components/account/VouchersCard';
 import { ReferralCard } from '../../components/referral/ReferralCard';
 import {
-  buildInviteMessage,
   buildReferralShareUrl,
   buildWhatsAppShareUrl,
   DEFAULT_MEDULLA_PUBLIC_URL,
@@ -175,14 +174,11 @@ describe('Parte B e Parte C: Profilo, Voucher e Inviti guidati', () => {
     expect(shareUrl).toContain('invite=tok_xyz');
 
     expect(sanitizeInviterName('user@mail.it')).toBe('Un tuo amico');
-    const msg = buildInviteMessage('Marco', shareUrl);
-    expect(msg).toBe(
-      `Marco ti invita a iscriverti a Medulla. Ecco un voucher da 5 euro per te\n\n${shareUrl}`,
-    );
-
+    const msg = `Marco ti invita a iscriverti a Medulla.\n\n${shareUrl}`;
     const waUrl = buildWhatsAppShareUrl(msg);
     expect(waUrl.startsWith('https://wa.me/?text=')).toBe(true);
     expect(decodeURIComponent(waUrl.split('text=')[1])).toBe(msg);
+    expect(msg.toLowerCase()).not.toMatch(/\b(voucher|euro|eur|sconto)\b|€/);
 
     expect(extractInviteParamsFromSearch('?ref=REF-11112222&invite=abc12345')).toEqual({
       referralCode: 'REF-11112222',
@@ -196,7 +192,7 @@ describe('Parte B e Parte C: Profilo, Voucher e Inviti guidati', () => {
   test('Parte C: modale scelta canale apre WhatsApp con contratto reale ed esegue invio Email + dedup', async () => {
     const openUrlSpy = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
     const expectedLink = `${DEFAULT_MEDULLA_PUBLIC_URL}?ref=REF-12345678&invite=waTok123`;
-    const expectedMsg = `Marco ti invita a iscriverti a Medulla. Ecco un voucher da 5 euro per te\n\n${expectedLink}`;
+    const expectedMsg = `Marco ti invita a iscriverti a Medulla.\n\n${expectedLink}`;
     mockPrepareWhatsAppInvite.mockResolvedValue({
       invito_id: 'inv-wa-1',
       codice: 'REF-12345678',

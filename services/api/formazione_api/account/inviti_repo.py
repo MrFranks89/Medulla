@@ -106,10 +106,10 @@ def costruisci_link_invito(codice_referral: str, invite_token: str, app_base_url
 
 
 def costruisci_testo_invito(nome_visualizzato: str | None, link: str) -> tuple[str, str]:
-    """Restituisce (oggetto_email, corpo_messaggio) conforme a C3 e C5."""
+    """Restituisce (oggetto_email, corpo_messaggio) senza promesse di voucher all'invitato."""
     nome = sanitizza_nome_invitante(nome_visualizzato)
     oggetto = f"{nome} ti invita a Medulla"
-    corpo = f"{nome} ti invita a iscriverti a Medulla. Ecco un voucher da 5 euro per te\n\n{link}"
+    corpo = f"{nome} ti invita a iscriverti a Medulla.\n\n{link}"
     return oggetto, corpo
 
 

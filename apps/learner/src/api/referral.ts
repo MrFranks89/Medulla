@@ -54,14 +54,6 @@ export function sanitizeInviterName(nomeVisualizzato?: string | null): string {
   return clean.slice(0, 60);
 }
 
-export function buildInviteMessage(
-  nomeVisualizzato: string | null | undefined,
-  link: string,
-): string {
-  const nome = sanitizeInviterName(nomeVisualizzato);
-  return `${nome} ti invita a iscriverti a Medulla. Ecco un voucher da 5 euro per te\n\n${link}`;
-}
-
 export function buildWhatsAppShareUrl(message: string): string {
   return `https://wa.me/?text=${encodeURIComponent(message)}`;
 }

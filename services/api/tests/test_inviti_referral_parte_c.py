@@ -80,11 +80,7 @@ def test_messaggio_verbatim_link_medulla_e_fallback_nome() -> None:
 
     oggetto, corpo = costruisci_testo_invito("Marco", link)
     assert oggetto == "Marco ti invita a Medulla"
-    assert corpo == (
-        "Marco ti invita a iscriverti a Medulla. "
-        "Ecco un voucher da 5 euro per te\n\n"
-        f"{link}"
-    )
+    assert corpo == f"Marco ti invita a iscriverti a Medulla.\n\n{link}"
 
 
 def test_whatsapp_prepare_e_email_invito_outbox_e_rate_limit(tmp_path: Path) -> None:
@@ -97,7 +93,7 @@ def test_whatsapp_prepare_e_email_invito_outbox_e_rate_limit(tmp_path: Path) -> 
     assert wa["stato"] == "prepared"
     assert "civis.app" not in wa["link"]
     assert wa["messaggio"].startswith(
-        "Marco ti invita a iscriverti a Medulla. Ecco un voucher da 5 euro per te\n\n"
+        "Marco ti invita a iscriverti a Medulla.\n\n"
     )
 
     # Provider non configurato (Noop) -> 503 esplicito, mai falso 'sent'
@@ -143,7 +139,7 @@ def test_whatsapp_prepare_e_email_invito_outbox_e_rate_limit(tmp_path: Path) -> 
     assert len(sent_amico3) == 1
     assert sent_amico3[0]["subject"] == "Marco ti invita a Medulla"
     assert sent_amico3[0]["body"].startswith(
-        "Marco ti invita a iscriverti a Medulla. Ecco un voucher da 5 euro per te\n\n"
+        "Marco ti invita a iscriverti a Medulla.\n\n"
     )
     assert "civis.app" not in sent_amico3[0]["body"]
 
