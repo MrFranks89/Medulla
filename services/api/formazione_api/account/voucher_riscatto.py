@@ -13,6 +13,7 @@ from .voucher_regole import (
     calcola_prezzo_server,
     is_voucher_scaduto,
     valida_periodo_futuro,
+    valida_periodo_incasso,
 )
 
 
@@ -72,6 +73,7 @@ def valida_voucher_per_acquisto(
     modalita_richiesta: str | None = None,
     target_billing_period: str | None = None,
     is_first_activation: bool = False,
+    require_future_period: bool = True,
     now_utc: datetime | None = None,
 ) -> tuple[dict[str, Any], str, dict[str, Any]]:
     """Valida codice, stato, titolarità, modalità esplicita e periodo; calcola sconto fisso 5,00 EUR."""
@@ -103,9 +105,16 @@ def valida_voucher_per_acquisto(
         if modalita != MODE_ULTRA_NEXT_MONTH:
             raise VoucherError("INVALID_VOUCHER_MODE", "Per il piano Ultra è ammessa solo la modalità ULTRA_NEXT_MONTH_CREDIT.", 422)
         periodo = target_billing_period or v.get("target_billing_period")
-        valida_periodo_futuro(periodo, now_utc=now_dt)
-        if v["stato"] == "riservato" and v.get("target_billing_period") and periodo != v["target_billing_period"]:
-            raise VoucherError("VOUCHER_PERIOD_MISMATCH", "Il voucher è riservato per un diverso periodo di fatturazione.", 409)
+        if require_future_period:
+            valida_periodo_futuro(periodo, now_utc=now_dt)
+            if v["stato"] == "riservato" and v.get("target_billing_period") and periodo != v["target_billing_period"]:
+                raise VoucherError("VOUCHER_PERIOD_MISMATCH", "Il voucher è riservato per un diverso periodo di fatturazione.", 409)
+        else:
+            valida_periodo_incasso(
+                periodo,
+                reserved_period=v.get("target_billing_period") if v["stato"] == "riservato" else None,
+                now_utc=now_dt,
+            )
     elif piano == "pro":
         if v["proprietario_user_id"] == user_id:
             raise VoucherError("VOUCHER_SELF_USE_PRO_FORBIDDEN", "Il proprietario Ultra non può usare direttamente su Pro il proprio voucher.", 409)
@@ -121,9 +130,16 @@ def valida_voucher_per_acquisto(
                 raise VoucherError("PRO_FIRST_ACTIVATION_INELIGIBLE", "La fee di entrata è riservata a chi attiva Pro per la prima volta.", 409)
         else:
             periodo = target_billing_period or v.get("target_billing_period")
-            valida_periodo_futuro(periodo, now_utc=now_dt)
-            if v["stato"] == "riservato" and v.get("target_billing_period") and periodo != v["target_billing_period"]:
-                raise VoucherError("VOUCHER_PERIOD_MISMATCH", "Il voucher è riservato per un diverso periodo di fatturazione.", 409)
+            if require_future_period:
+                valida_periodo_futuro(periodo, now_utc=now_dt)
+                if v["stato"] == "riservato" and v.get("target_billing_period") and periodo != v["target_billing_period"]:
+                    raise VoucherError("VOUCHER_PERIOD_MISMATCH", "Il voucher è riservato per un diverso periodo di fatturazione.", 409)
+            else:
+                valida_periodo_incasso(
+                    periodo,
+                    reserved_period=v.get("target_billing_period") if v["stato"] == "riservato" else None,
+                    now_utc=now_dt,
+                )
     else:
         raise VoucherError("INVALID_PLAN", "I voucher si applicano solo ai piani Pro o Ultra.", 422)
 
@@ -154,6 +170,7 @@ def riscatta_voucher_su_conn(
         modalita_richiesta=modalita_richiesta,
         target_billing_period=target_billing_period,
         is_first_activation=is_first_activation,
+        require_future_period=False,
         now_utc=now_dt,
     )
     periodo_eff = target_billing_period or v.get("target_billing_period")
@@ -341,3 +358,27 @@ def rilascia_prenotazione_se_coerente_su_conn(
         now_iso=now_iso,
     )
     return dict(conn.execute("SELECT * FROM voucher WHERE voucher_id = ?", (v["voucher_id"],)).fetchone())
+
+
+def elenca_anomalie_voucher_su_conn(conn: Any, *, limit: int = 100) -> list[dict[str, Any]]:
+    """Elenca le anomalie voucher/pagamenti che richiedono visibilità amministratore."""
+    rows = conn.execute(
+        """
+        SELECT ve.id, ve.voucher_id, v.codice, ve.tipo_evento, ve.attore_user_id, ve.dettagli_json, ve.creato_il
+        FROM voucher_eventi ve
+        LEFT JOIN voucher v ON v.voucher_id = ve.voucher_id
+        WHERE ve.tipo_evento IN ('PAYMENT_VOUCHER_ANOMALY', 'REFUND_AUDIT_ALREADY_REDEEMED')
+        ORDER BY ve.creato_il DESC, ve.id DESC
+        LIMIT ?
+        """,
+        (max(1, min(int(limit), 500)),),
+    ).fetchall()
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        item = dict(r)
+        try:
+            item["dettagli"] = json.loads(item.pop("dettagli_json") or "{}")
+        except Exception:
+            item["dettagli"] = {}
+        out.append(item)
+    return out

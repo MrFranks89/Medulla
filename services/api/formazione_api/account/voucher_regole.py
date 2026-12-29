@@ -114,6 +114,44 @@ def valida_periodo_futuro(target_billing_period: str | None, now_utc: datetime |
     return norm
 
 
+def valida_periodo_incasso(
+    target_billing_period: str | None,
+    *,
+    reserved_period: str | None = None,
+    now_utc: datetime | None = None,
+) -> str:
+    """Valida il periodo al momento dell'incasso: accetta il mese prenotato anche se ormai corrente."""
+    if not target_billing_period or not isinstance(target_billing_period, str):
+        raise VoucherError(
+            "BILLING_PERIOD_REQUIRED",
+            "Specificare il periodo di fatturazione (YYYY-MM).",
+            422,
+        )
+    norm = target_billing_period.strip()
+    if not _PERIODO_RE.match(norm):
+        raise VoucherError(
+            "INVALID_BILLING_PERIOD",
+            "Formato periodo di fatturazione non valido (atteso YYYY-MM).",
+            422,
+        )
+    if reserved_period:
+        if norm != reserved_period:
+            raise VoucherError(
+                "VOUCHER_PERIOD_MISMATCH",
+                "Il voucher è riservato per un diverso periodo di fatturazione.",
+                409,
+            )
+        return norm
+    corrente = periodo_corrente_mese(now_utc)
+    if norm < corrente:
+        raise VoucherError(
+            "BILLING_PERIOD_IN_PAST",
+            "Il credito mensile non è applicabile a un periodo di fatturazione passato.",
+            409,
+        )
+    return norm
+
+
 def is_voucher_scaduto(row: dict[str, Any], now_dt: datetime) -> bool:
     scade = row.get("scade_il")
     if not scade:

@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from .auth import utente_corrente
 from .config import is_auth_required
 from .db import db_transaction, open_db, resolve_db_path
+from .voucher_riscatto import elenca_anomalie_voucher_su_conn
 from .email_outbox import elenca_outbox_email
 from .modelli import Utente
 from .pagamenti import BillingWebhookError, elabora_evento_webhook, verifica_firma_webhook
@@ -242,3 +243,17 @@ def get_admin_email_outbox(
     """Monitoraggio coda email acquisti (riservato all'amministratore)."""
     richiedi_admin(utente)
     return {"items": elenca_outbox_email(_base_dir(request))}
+
+
+@router.get("/admin/voucher-anomalies")
+def get_admin_voucher_anomalies(
+    request: Request,
+    utente: Utente = Depends(utente_corrente),
+) -> dict[str, Any]:
+    """Elenco anomalie voucher/pagamenti che richiedono verifica amministratore (2.4)."""
+    richiedi_admin(utente)
+    conn = open_db(resolve_db_path(_base_dir(request)))
+    try:
+        return {"items": elenca_anomalie_voucher_su_conn(conn)}
+    finally:
+        conn.close()

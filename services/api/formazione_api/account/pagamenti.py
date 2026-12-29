@@ -26,6 +26,7 @@ from .voucher_repo import (
     rilascia_prenotazione_se_coerente_su_conn,
     riscatta_voucher_su_conn,
 )
+from .voucher_riscatto import registra_evento_voucher
 
 
 class BillingWebhookError(Exception):
@@ -223,18 +224,30 @@ def elabora_evento_webhook(
 
             voucher_applicato: dict[str, Any] | None = None
             voucher_rilasciato: dict[str, Any] | None = None
+            voucher_anomalia: dict[str, Any] | None = None
             if nuovo_stato == "completed" and voucher_code:
-                voucher_applicato, prezzo = riscatta_voucher_su_conn(
-                    conn,
-                    codice=str(voucher_code),
-                    user_id=user_id,
-                    piano_acquisto=piano,
-                    payment_discount_id=tx_id,
-                    modalita_richiesta=str(voucher_mode) if voucher_mode else None,
-                    target_billing_period=str(billing_period) if billing_period else None,
-                    is_first_activation=is_first_activation,
-                    now_utc=now_dt,
-                )
+                try:
+                    voucher_applicato, prezzo = riscatta_voucher_su_conn(
+                        conn, codice=str(voucher_code), user_id=user_id, piano_acquisto=piano,
+                        payment_discount_id=tx_id, modalita_richiesta=str(voucher_mode) if voucher_mode else None,
+                        target_billing_period=str(billing_period) if billing_period else None,
+                        is_first_activation=is_first_activation, now_utc=now_dt,
+                    )
+                except VoucherError as v_err:
+                    # 2.4: un payment.completed valido viene SEMPRE registrato e attiva il piano; anomalia visibile all'admin.
+                    prezzo = calcola_prezzo_server(piano, periodo_mesi=periodo_mesi)
+                    norm_code = str(voucher_code).strip().upper()
+                    voucher_anomalia = {
+                        "code": v_err.code, "message": str(v_err), "voucher_code": norm_code,
+                        "billing_period": str(billing_period) if billing_period else None,
+                        "transaction_id": tx_id, "event_id": event_id, "richiede_revisione_admin": True,
+                    }
+                    v_row = conn.execute("SELECT voucher_id FROM voucher WHERE codice = ?", (norm_code,)).fetchone()
+                    if v_row:
+                        registra_evento_voucher(
+                            conn, voucher_id=v_row["voucher_id"], tipo_evento="PAYMENT_VOUCHER_ANOMALY",
+                            attore_user_id=user_id, dettagli=voucher_anomalia, now_iso=now_iso,
+                        )
             elif nuovo_stato == "pending" and voucher_code:
                 collega_prenotazione_pagamento_su_conn(
                     conn,
@@ -316,6 +329,7 @@ def elabora_evento_webhook(
                         "billing_period": billing_period,
                         "sconto_centesimi": prezzo["sconto_centesimi"],
                         "superseded_by_admin": superseded_by_admin,
+                        **({"voucher_anomalia": voucher_anomalia} if voucher_anomalia else {}),
                     },
                     now_iso=now_iso,
                 )
@@ -359,6 +373,7 @@ def elabora_evento_webhook(
                 "voucher_generato": voucher_generato,
                 "voucher_applicato": voucher_applicato,
                 "voucher_rilasciato": voucher_rilasciato,
+                "voucher_anomalia": voucher_anomalia,
             }
     finally:
         conn.close()
