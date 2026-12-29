@@ -132,9 +132,9 @@ def start_generation_job(identifier: str, body: GenerationRequest, request: Requ
     pulisci(key_annullo)
 
     def _run_job() -> None:
-        aggiorna_progresso_job(base_dir, job_id, blocchi_completati=int(stima["blocchiSalvati"]), stato="running")
-        try:
-            with mantieni_job_vivo(base_dir, job_id):
+        with mantieni_job_vivo(base_dir, job_id):
+            aggiorna_progresso_job(base_dir, job_id, blocchi_completati=int(stima["blocchiSalvati"]), stato="running")
+            try:
                 result = genera_con_tetto(
                     da_generare,
                     provider,
@@ -159,47 +159,47 @@ def start_generation_job(identifier: str, body: GenerationRequest, request: Requ
                         base_dir, job_id, retry_after_seconds=wait_s, resume_at=res_at
                     ),
                 )
-            saved_draft = {"id": draft_id, "status": "draft", "revision": 1, **registra_esclusione(result, body.excludePages)}
-            saved_draft["status"] = "draft"
-            salva_bozza_e_indicizza(
-                store=store,
-                base_dir=base_dir,
-                user_id=user_id,
-                extraction_id=identifier,
-                draft_id=draft_id,
-                saved_draft=saved_draft,
-                piano=piano,
-                restart=body.restart,
-            )
-            completa_job(base_dir, job_id, draft_id=draft_id, blocchi_totali=int(stima["blocchiTotali"]))
-        except IndexWritePendingError as idx_err:
-            fallisci_job(
-                base_dir,
-                job_id,
-                code=idx_err.code,
-                message=idx_err.message,
-                saved_chunks=int(stima["blocchiTotali"]),
-                draft_id=idx_err.draft_id,
-            )
-        except SpesaRifiuto as rifiuto:
-            fallisci_job(base_dir, job_id, code=rifiuto.code, message=str(rifiuto), saved_chunks=int(stima["blocchiSalvati"]))
-        except GenerationError as err:
-            http_err = _generation_http_error(err, is_admin=is_admin)
-            det = http_err.detail if isinstance(http_err.detail, dict) else {"code": err.code, "message": str(err)}
-            st = "cancelled" if err.code == "cancelled" else "failed"
-            fallisci_job(
-                base_dir,
-                job_id,
-                stato=st,
-                code=str(det.get("code") or err.code),
-                message=str(det.get("message") or str(err)),
-                saved_chunks=int(det.get("savedChunks") or 0),
-                retry_after_seconds=det.get("retryAfterSeconds"),
-                resume_at=det.get("resumeAt"),
-            )
-        except Exception as exc:
-            logger.exception("Async generation job failed: %s", job_id)
-            fallisci_job(base_dir, job_id, code="internal_error", message=f"Errore imprevisto: {type(exc).__name__}")
+                saved_draft = {"id": draft_id, "status": "draft", "revision": 1, **registra_esclusione(result, body.excludePages)}
+                saved_draft["status"] = "draft"
+                salva_bozza_e_indicizza(
+                    store=store,
+                    base_dir=base_dir,
+                    user_id=user_id,
+                    extraction_id=identifier,
+                    draft_id=draft_id,
+                    saved_draft=saved_draft,
+                    piano=piano,
+                    restart=body.restart,
+                )
+                completa_job(base_dir, job_id, draft_id=draft_id, blocchi_totali=int(stima["blocchiTotali"]))
+            except IndexWritePendingError as idx_err:
+                fallisci_job(
+                    base_dir,
+                    job_id,
+                    code=idx_err.code,
+                    message=idx_err.message,
+                    saved_chunks=int(stima["blocchiTotali"]),
+                    draft_id=idx_err.draft_id,
+                )
+            except SpesaRifiuto as rifiuto:
+                fallisci_job(base_dir, job_id, code=rifiuto.code, message=str(rifiuto), saved_chunks=int(stima["blocchiSalvati"]))
+            except GenerationError as err:
+                http_err = _generation_http_error(err, is_admin=is_admin)
+                det = http_err.detail if isinstance(http_err.detail, dict) else {"code": err.code, "message": str(err)}
+                st = "cancelled" if err.code == "cancelled" else "failed"
+                fallisci_job(
+                    base_dir,
+                    job_id,
+                    stato=st,
+                    code=str(det.get("code") or err.code),
+                    message=str(det.get("message") or str(err)),
+                    saved_chunks=int(det.get("savedChunks") or 0),
+                    retry_after_seconds=det.get("retryAfterSeconds"),
+                    resume_at=det.get("resumeAt"),
+                )
+            except Exception as exc:
+                logger.exception("Async generation job failed: %s", job_id)
+                fallisci_job(base_dir, job_id, code="internal_error", message=f"Errore imprevisto: {type(exc).__name__}")
 
     threading.Thread(target=_run_job, name=f"draft-{job_id[:12]}", daemon=True).start()
     return _vista_job(job)
@@ -258,14 +258,14 @@ def start_concept_tree_job(
 
     def _run_map_job() -> None:
         latest_saved = [saved]
-        aggiorna_progresso_job(base_dir, job_id, blocchi_completati=saved, stato="running")
+        with mantieni_job_vivo(base_dir, job_id):
+            aggiorna_progresso_job(base_dir, job_id, blocchi_completati=saved, stato="running")
 
-        def _on_map_progress(done: int, total: int) -> None:
-            latest_saved[0] = done
-            aggiorna_progresso_job(base_dir, job_id, blocchi_completati=done, blocchi_totali=total, saved_chunks=done)
+            def _on_map_progress(done: int, total: int) -> None:
+                latest_saved[0] = done
+                aggiorna_progresso_job(base_dir, job_id, blocchi_completati=done, blocchi_totali=total, saved_chunks=done)
 
-        try:
-            with mantieni_job_vivo(base_dir, job_id):
+            try:
                 genera_mappa_con_tetto(
                     extraction,
                     provider,
@@ -280,26 +280,26 @@ def start_concept_tree_job(
                         base_dir, job_id, retry_after_seconds=wait_s, resume_at=res_at, saved_chunks=latest_saved[0]
                     ),
                 )
-            completa_job(base_dir, job_id, draft_id=identifier, blocchi_totali=tot)
-        except SpesaRifiuto as rifiuto:
-            fallisci_job(base_dir, job_id, code=rifiuto.code, message=str(rifiuto), saved_chunks=latest_saved[0])
-        except GenerationError as err:
-            http_err = _generation_http_error(err, is_admin=is_admin)
-            det = http_err.detail if isinstance(http_err.detail, dict) else {"code": err.code, "message": str(err)}
-            st = "cancelled" if err.code == "cancelled" else "failed"
-            fallisci_job(
-                base_dir,
-                job_id,
-                stato=st,
-                code=str(det.get("code") or err.code),
-                message=str(det.get("message") or str(err)),
-                saved_chunks=latest_saved[0],
-                retry_after_seconds=det.get("retryAfterSeconds"),
-                resume_at=det.get("resumeAt"),
-            )
-        except Exception as exc:
-            logger.exception("Async concept-tree job failed: %s", job_id)
-            fallisci_job(base_dir, job_id, code="internal_error", message=f"Errore imprevisto: {type(exc).__name__}")
+                completa_job(base_dir, job_id, draft_id=identifier, blocchi_totali=tot)
+            except SpesaRifiuto as rifiuto:
+                fallisci_job(base_dir, job_id, code=rifiuto.code, message=str(rifiuto), saved_chunks=latest_saved[0])
+            except GenerationError as err:
+                http_err = _generation_http_error(err, is_admin=is_admin)
+                det = http_err.detail if isinstance(http_err.detail, dict) else {"code": err.code, "message": str(err)}
+                st = "cancelled" if err.code == "cancelled" else "failed"
+                fallisci_job(
+                    base_dir,
+                    job_id,
+                    stato=st,
+                    code=str(det.get("code") or err.code),
+                    message=str(det.get("message") or str(err)),
+                    saved_chunks=latest_saved[0],
+                    retry_after_seconds=det.get("retryAfterSeconds"),
+                    resume_at=det.get("resumeAt"),
+                )
+            except Exception as exc:
+                logger.exception("Async concept-tree job failed: %s", job_id)
+                fallisci_job(base_dir, job_id, code="internal_error", message=f"Errore imprevisto: {type(exc).__name__}")
 
     threading.Thread(target=_run_map_job, name=f"map-{job_id[:12]}", daemon=True).start()
     return _vista_job(job)
