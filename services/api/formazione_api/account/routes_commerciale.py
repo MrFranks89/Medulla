@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from .auth import utente_corrente
 from .config import is_auth_required
@@ -224,7 +225,8 @@ async def post_billing_webhook(
 
     email_provider = getattr(request.app.state, "email_provider", None)
     try:
-        return elabora_evento_webhook(
+        return await run_in_threadpool(
+            elabora_evento_webhook,
             _base_dir(request),
             payload=payload,
             email_provider=email_provider,

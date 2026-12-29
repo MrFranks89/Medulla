@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from starlette.concurrency import run_in_threadpool
 
 from .account.policy import is_admin_utente, richiedi_permesso
 from .account.spesa_scope import scope_spesa
@@ -57,7 +58,7 @@ ESTENSIONI_VALIDE = {'.webm', '.wav', '.mp3', '.m4a', '.ogg'}
 
 
 @router.post('/extractions/{identifier}/voice-recall/preview')
-async def preview_voice_recall(identifier: str, body: VoiceRecallPreviewRequest, request: Request):
+def preview_voice_recall(identifier: str, body: VoiceRecallPreviewRequest, request: Request):
     """Calcola la stima preventiva di spesa per la sessione di voice recall."""
     utente = getattr(request.state, 'utente', None)
     richiedi_permesso(utente, 'ripetizione_voce')
@@ -126,14 +127,50 @@ async def esegui_voice_recall(
     nodeId: str = Form(None),
     language: str = Form('it'),
 ):
-    """Valuta l'esposizione orale dello studente su un nodo o ramo concettuale."""
+    """Valuta l'esposizione orale dello studente su un nodo o ramo concettuale senza bloccare l'event loop."""
+    audio_bytes: bytes | None = None
+    audio_filename: str | None = None
+    if audio is not None:
+        audio_filename = audio.filename or ''
+        ext = Path(audio_filename).suffix.lower()
+        if ext not in ESTENSIONI_VALIDE:
+            raise HTTPException(422, detail={'code': 'AUDIO_FORMAT_NON_SUPPORTATO', 'message': f'Formato audio non supportato ({ext}).'})
+        audio_bytes = await audio.read()
+        await audio.close()
+        if len(audio_bytes) > 25 * 1024 * 1024:
+            raise HTTPException(413, detail={'code': 'AUDIO_TOO_LARGE', 'message': 'File audio superiore a 25 MB.'})
+
+    return await run_in_threadpool(
+        _esegui_voice_recall_sync,
+        identifier=identifier,
+        request=request,
+        audio_bytes=audio_bytes,
+        audio_filename=audio_filename,
+        text=text,
+        branchId=branchId,
+        nodeId=nodeId,
+        language=language,
+    )
+
+
+def _esegui_voice_recall_sync(
+    *,
+    identifier: str,
+    request: Request,
+    audio_bytes: bytes | None,
+    audio_filename: str | None,
+    text: str | None,
+    branchId: str | None,
+    nodeId: str | None,
+    language: str,
+):
     utente = getattr(request.state, 'utente', None)
     richiedi_permesso(utente, 'ripetizione_voce')
     is_admin = is_admin_utente(utente)
     # 1. Validazione input primari
-    if audio is None and (text is None or not text.strip()):
+    if audio_bytes is None and (text is None or not text.strip()):
         raise HTTPException(422, detail={'code': 'INPUT_MANCANTE', 'message': 'Fornire esattamente uno tra audio e text.'})
-    if audio is not None and (text is not None and text.strip()):
+    if audio_bytes is not None and (text is not None and text.strip()):
         raise HTTPException(422, detail={'code': 'INPUT_AMBIGUO', 'message': 'Fornire solo uno tra audio e text, non entrambi.'})
     if not branchId and not nodeId:
         raise HTTPException(422, detail={'code': 'SCOPE_MANCANTE', 'message': 'Specificare almeno branchId o nodeId.'})
@@ -153,21 +190,15 @@ async def esegui_voice_recall(
     if not blocchi_sel:
         warnings.append('NO_SOURCE_BLOCKS')
 
-    input_tipo = 'audio' if audio is not None else 'testo'
+    input_tipo = 'audio' if audio_bytes is not None else 'testo'
     temp_audio_path = None
     durata_misurata = None
     costo_trascrizione_reale = Decimal(0)
 
     try:
         # 2. Gestione Audio
-        if audio is not None:
-            ext = Path(audio.filename or '').suffix.lower()
-            if ext not in ESTENSIONI_VALIDE:
-                raise HTTPException(422, detail={'code': 'AUDIO_FORMAT_NON_SUPPORTATO', 'message': f'Formato audio non supportato ({ext}).'})
-            audio_bytes = await audio.read()
-            if len(audio_bytes) > 25 * 1024 * 1024:
-                raise HTTPException(413, detail={'code': 'AUDIO_TOO_LARGE', 'message': 'File audio superiore a 25 MB.'})
-
+        if audio_bytes is not None:
+            ext = Path(audio_filename or '').suffix.lower()
             with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tf:
                 tf.write(audio_bytes)
                 temp_audio_path = Path(tf.name)
@@ -202,14 +233,14 @@ async def esegui_voice_recall(
             raise _spesa_rifiuto_voice(rifiuto, is_admin=is_admin)
 
         # 4. Trascrizione (E.2-1: la rotta NON tiene GENERAZIONE_IN_CORSO qui)
-        if audio is not None:
+        if audio_bytes is not None:
             client_audio = getattr(request.app.state, 'groq_client', None)
             provider_audio = getattr(request.app.state, 'transcription_provider', None)
             try:
                 blocks_tr, _, _, durata_reale = trascrivi_con_tetto(
                     store,
                     durata_misurata or 1.0,
-                    lambda: trascrivi(temp_audio_path, client=client_audio, provider=provider_audio, nome=audio.filename),
+                    lambda: trascrivi(temp_audio_path, client=client_audio, provider=provider_audio, nome=audio_filename),
                     scope=scope,
                 )
                 durata_misurata = durata_reale

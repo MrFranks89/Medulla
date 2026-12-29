@@ -6,6 +6,7 @@ from pathlib import Path, PurePosixPath
 import pypdfium2 as pdfium
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
 
 from .account.auth import utente_corrente
 from .account.config import is_auth_required
@@ -78,17 +79,17 @@ async def upload(request: Request, file: UploadFile = File(...)):
     base_dir = getattr(store, 'base_root', None)
     pol = policy_per_utente(utente)
 
-    # C3: per il piano Base ogni caricamento equivale a 1 corso; se quota esaurita, blocca prima di avviare l'upload.
-    if is_auth_required() and pol.upload_consuma_corso and utente and utente.user_id != 'local':
-        stato_q = ottieni_quota_mensile(base_dir, utente)
-        if stato_q.limite_mensile_effettivo is not None and stato_q.corsi_usati_mese >= stato_q.limite_mensile_effettivo:
-            err = MonthlyQuotaReached(stato_q, pol.piano, stato_q.corsi_extra_referral < 5)
-            raise HTTPException(403, detail=err.to_payload())
+    def _check_quota_pre_upload() -> None:
+        # C3: per il piano Base ogni caricamento equivale a 1 corso; se quota esaurita, blocca prima di avviare l'upload.
+        if is_auth_required() and pol.upload_consuma_corso and utente and utente.user_id != 'local':
+            stato_q = ottieni_quota_mensile(base_dir, utente)
+            if stato_q.limite_mensile_effettivo is not None and stato_q.corsi_usati_mese >= stato_q.limite_mensile_effettivo:
+                err = MonthlyQuotaReached(stato_q, pol.piano, stato_q.corsi_extra_referral < 5)
+                raise HTTPException(403, detail=err.to_payload())
 
-    identifier = store.new_id()
+    await run_in_threadpool(_check_quota_pre_upload)
+
     filename = PurePosixPath((file.filename or 'documento').replace('\\', '/')).name
-    tmp_path: Path | None = None
-    quota_consumata = False
     try:
         buf = bytearray()
         while chunk := await file.read(1024 * 1024):
@@ -96,48 +97,22 @@ async def upload(request: Request, file: UploadFile = File(...)):
                 raise HTTPException(413, 'Dimensione massima: 25 MB.')
             buf.extend(chunk)
         if not buf:
-            raise ValueError('Il file è vuoto.')
-
-        with tempfile.NamedTemporaryFile(delete=False, suffix=Path(filename).suffix) as tf:
-            tf.write(buf)
-            tmp_path = Path(tf.name)
-
-        kind, count = inspect_document(tmp_path, filename)
-        from .upload_ocr_guard import verifica_ocr_upload
-        verifica_ocr_upload(tmp_path, kind, count or 0)
-        chapters = extract_outline(tmp_path, count) if kind == 'pdf' else []
-        has_digital = has_digital_text(tmp_path, count) if kind == 'pdf' else (False if kind in ('image', 'audio') else True)
-        result = {
-            'id': identifier, 'name': filename, 'kind': kind, 'pageCount': count,
-            'chapters': chapters, 'hasDigitalText': has_digital,
-        }
-
-        if is_auth_required() and pol.upload_consuma_corso and utente and utente.user_id != 'local':
-            try:
-                consuma_quota_mensile(base_dir, utente, resource_id=identifier, tipo_evento='upload_base')
-                quota_consumata = True
-            except MonthlyQuotaReached as limit_err:
-                raise HTTPException(403, detail=limit_err.to_payload()) from limit_err
-
-        store.save_bytes(identifier, 'source', bytes(buf), kind=kind, document_id=identifier, nome_file=filename)
-        store.save(identifier, 'document.json', result, kind=kind, document_id=identifier, nome_file=filename)
-        return _arricchisci_limiti_documento(result, utente)
-    except HTTPException:
-        store.delete_resource(identifier)
-        if quota_consumata:
-            annulla_quota_upload_fallito(base_dir, utente, resource_id=identifier)
-        raise
-    except Exception as error:
-        store.delete_resource(identifier)
-        if quota_consumata:
-            annulla_quota_upload_fallito(base_dir, utente, resource_id=identifier)
-        logger.warning('Document upload rejected: %s', type(error).__name__)
-        detail = str(error) if isinstance(error, ValueError) else 'File corrotto o non leggibile.'
-        raise HTTPException(422, detail) from error
+            raise HTTPException(422, 'Il file è vuoto.')
+        raw_bytes = bytes(buf)
     finally:
-        if tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
         await file.close()
+
+    from .upload_ocr_guard import elabora_upload_sincrono
+    return await run_in_threadpool(
+        elabora_upload_sincrono,
+        raw_bytes=raw_bytes,
+        filename=filename,
+        store=store,
+        base_dir=base_dir,
+        utente=utente,
+        pol=pol,
+        arricchisci_fn=_arricchisci_limiti_documento,
+    )
 
 
 @router.get('/documents/{identifier}')

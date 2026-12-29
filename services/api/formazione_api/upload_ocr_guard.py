@@ -80,3 +80,62 @@ def compensa_quota_estrazione_fallita(
         return
     if (quota_nuova and not pol.upload_consuma_corso) or (pol.upload_consuma_corso and causa_server):
         annulla_quota_upload_fallito(base_dir, utente, resource_id=identifier)
+
+
+def elabora_upload_sincrono(
+    *,
+    raw_bytes: bytes,
+    filename: str,
+    store: Any,
+    base_dir: Any,
+    utente: Any,
+    pol: Any,
+    arricchisci_fn: Any,
+) -> dict[str, Any]:
+    """Esegue in threadpool (2.6) validazione, ispezione, quota Base e salvataggio su Storage."""
+    import tempfile
+    from .account.config import is_auth_required
+    from .account.quote_mensili import MonthlyQuotaReached, consuma_quota_mensile
+    from .documents import extract_outline, has_digital_text, inspect_document
+
+    identifier = store.new_id()
+    tmp_path: Path | None = None
+    quota_consumata = False
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=Path(filename).suffix) as tf:
+            tf.write(raw_bytes)
+            tmp_path = Path(tf.name)
+
+        kind, count = inspect_document(tmp_path, filename)
+        verifica_ocr_upload(tmp_path, kind, count or 0)
+        chapters = extract_outline(tmp_path, count) if kind == "pdf" else []
+        has_digital = has_digital_text(tmp_path, count) if kind == "pdf" else (False if kind in ("image", "audio") else True)
+        result = {
+            "id": identifier, "name": filename, "kind": kind, "pageCount": count,
+            "chapters": chapters, "hasDigitalText": has_digital,
+        }
+        if is_auth_required() and pol.upload_consuma_corso and utente and utente.user_id != "local":
+            try:
+                consuma_quota_mensile(base_dir, utente, resource_id=identifier, tipo_evento="upload_base")
+                quota_consumata = True
+            except MonthlyQuotaReached as limit_err:
+                raise HTTPException(403, detail=limit_err.to_payload()) from limit_err
+
+        store.save_bytes(identifier, "source", raw_bytes, kind=kind, document_id=identifier, nome_file=filename)
+        store.save(identifier, "document.json", result, kind=kind, document_id=identifier, nome_file=filename)
+        return arricchisci_fn(result, utente)
+    except HTTPException:
+        store.delete_resource(identifier)
+        if quota_consumata:
+            annulla_quota_upload_fallito(base_dir, utente, resource_id=identifier)
+        raise
+    except Exception as error:
+        store.delete_resource(identifier)
+        if quota_consumata:
+            annulla_quota_upload_fallito(base_dir, utente, resource_id=identifier)
+        logger.warning("Document upload rejected: %s", type(error).__name__)
+        detail = str(error) if isinstance(error, ValueError) else "File corrotto o non leggibile."
+        raise HTTPException(422, detail) from error
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
