@@ -56,10 +56,10 @@ export function AccountDeletionSection({
         <View style={[styles.confirmBox, dark && { backgroundColor: C.surfaceHover, borderColor: '#ef4444' }]}>
           <Text style={styles.warningTitle}>Eliminazione definitiva account</Text>
           <Text style={[styles.warningText, dark && { color: C.textMuted }]}>
-            L'azione è irreversibile. Tutti i tuoi dati, corsi ed estrazioni su questo server
-            verranno cancellati per sempre. Le credenziali di accesso registrate sul servizio
-            di autenticazione esterno non possono essere eliminate da questa app: vengono
-            rimosse dall'amministratore, che riceve una richiesta automatica.
+            L'azione è irreversibile. Verranno eliminati definitivamente il tuo accesso, i tuoi
+            documenti, i corsi e i dati personali non necessari. Restano conservati in forma
+            pseudonimizzata solo i dati strettamente necessari per adempimenti fiscali sui
+            pagamenti e prevenzione abusi.
           </Text>
           <Text style={[styles.instruction, dark && { color: C.text }]}>
             Digita <Text style={styles.boldRed}>ELIMINA</Text> per confermare:

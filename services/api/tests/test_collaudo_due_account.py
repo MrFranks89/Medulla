@@ -44,8 +44,15 @@ def env_auth(tmp_path, monkeypatch):
 
 
 def test_collaudo_finale_due_account_isolamento_totale(env_auth):
+    deleted_auth: list[str] = []
+
+    class _FakeAuth:
+        def delete_user(self, user_id: str) -> None:
+            deleted_auth.append(user_id)
+
     app = create_app(str(env_auth))
     app.state.generation_provider = Provider()
+    app.state.supabase_auth_admin = _FakeAuth()
     client = TestClient(app)
 
     token_a = _crea_token(USER_A_ID, "user_a@test.local")

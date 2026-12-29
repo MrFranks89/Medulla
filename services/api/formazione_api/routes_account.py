@@ -230,7 +230,7 @@ def delete_me(
     request: Request,
     utente: Utente = Depends(utente_corrente),
 ) -> Response:
-    """Elimina completamente l'account dell'utente corrente e cancella tutti i suoi oggetti."""
+    """Elimina completamente l'account corrente (Storage + Supabase Auth + DB, riprendibile su errore)."""
     if not is_auth_required() or utente.user_id == "local":
         raise HTTPException(
             status_code=409,
@@ -240,19 +240,20 @@ def delete_me(
             },
         )
 
+    from .account.admin_user_ops import AdminActionError
+    from .account.user_self_delete import elimina_utente_self
+
     store = getattr(request.app.state, "store", None)
     base_dir = store.base_root if store else None
-    db_path = resolve_db_path(base_dir)
+    auth_client = getattr(request.app.state, "supabase_auth_admin", None)
+    try:
+        elimina_utente_self(
+            base_dir,
+            utente=utente,
+            store=store,
+            auth_admin_client=auth_client,
+        )
+    except AdminActionError as exc:
+        raise HTTPException(exc.status_code, detail={"code": exc.code, "message": str(exc)}) from exc
 
-    elimina_utente_completo(db_path, utente.user_id)
-
-    user_store = get_user_store(request, utente)
-    if user_store:
-        user_store.delete_all_user_data()
-
-    logging.getLogger(__name__).warning(
-        "Richiesta eliminazione credenziali auth per utente %s: "
-        "rimozione da completare dall'amministratore sul servizio di autenticazione.",
-        utente.user_id,
-    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)

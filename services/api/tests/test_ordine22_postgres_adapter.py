@@ -354,7 +354,14 @@ def test_get_e_delete_account_me_su_postgres_mockato(
     monkeypatch.setattr(db_postgres, "get_postgres_pool", lambda config=None, connector=None: mock_pool)
 
     try:
+        deleted_auth: list[str] = []
+
+        class _FakeAuth:
+            def delete_user(self, user_id: str) -> None:
+                deleted_auth.append(user_id)
+
         app = create_app(str(dati))
+        app.state.supabase_auth_admin = _FakeAuth()
         client = TestClient(app)
         headers = {
             "Authorization": f"Bearer {_crea_jwt()}",
@@ -378,16 +385,11 @@ def test_get_e_delete_account_me_su_postgres_mockato(
         user_dir.mkdir(parents=True, exist_ok=True)
         (user_dir / "sample.draft.json").write_text('{"id":"sample"}', encoding="utf-8")
 
-        # 2. DELETE /account/me rimuove dati DB, cartella su disco e logga WARNING §4.6
-        with caplog.at_level(logging.WARNING):
-            res_del = client.delete("/account/me", headers=headers)
+        # 2. DELETE /account/me rimuove dati DB, cartella su disco ed elimina anche su Supabase Auth (2.5)
+        res_del = client.delete("/account/me", headers=headers)
         assert res_del.status_code == 204, res_del.text
         assert not user_dir.exists()
-        assert any(
-            "Richiesta eliminazione credenziali auth per utente" in rec.getMessage()
-            and UUID_O22 in rec.getMessage()
-            for rec in caplog.records
-        )
+        assert deleted_auth == [UUID_O22]
 
         # 3. Accesso successivo con lo stesso JWT viene rifiutato (401 ACCOUNT_DELETED)
         res_after = client.get("/account/me", headers=headers)

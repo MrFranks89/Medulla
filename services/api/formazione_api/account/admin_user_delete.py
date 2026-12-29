@@ -55,9 +55,10 @@ def _pulisci_storage_utente(store: Any, db_path: Path, user_id: str) -> int:
 
 
 def _pulisci_db_e_anonimizza(conn: Any, user_id: str) -> None:
-    """Elimina tutti i record applicativi e pseudonimizza le sole scritture finanziarie."""
+    """Elimina tutti i dati personali/operativi e pseudonimizza le sole scritture fiscali e anti-abuso."""
     elimina_utente_completo(conn, user_id)
     anon_id = f"anon_{hashlib.sha256(user_id.encode('utf-8')).hexdigest()[:16]}"
+    anon_email = f"{anon_id}@deleted.invalid"
     for sql, params in (
         ("DELETE FROM storage_oggetti WHERE user_id = ?", (user_id,)),
         ("DELETE FROM quote_mensili WHERE user_id = ?", (user_id,)),
@@ -65,10 +66,21 @@ def _pulisci_db_e_anonimizza(conn: Any, user_id: str) -> None:
         ("DELETE FROM ocr_archivio WHERE user_id = ?", (user_id,)),
         ("DELETE FROM draft_jobs WHERE user_id = ?", (user_id,)),
         ("DELETE FROM generazione_lease WHERE user_id = ?", (user_id,)),
-        ("DELETE FROM email_viste WHERE primo_user_id = ?", (user_id,)),
+        ("UPDATE email_viste SET primo_user_id = ? WHERE primo_user_id = ?", (anon_id, user_id)),
+        (
+            """
+            UPDATE email_outbox
+            SET destinatario_email = ?, corpo_testo = '[Rimosso per eliminazione account]'
+            WHERE transaction_id IN (SELECT transaction_id FROM transazioni_acquisto WHERE user_id = ?)
+            """,
+            (anon_email, user_id),
+        ),
         ("UPDATE transazioni_acquisto SET user_id = ? WHERE user_id = ?", (anon_id, user_id)),
         ("UPDATE voucher SET proprietario_user_id = ? WHERE proprietario_user_id = ?", (anon_id, user_id)),
         ("UPDATE voucher SET beneficiario_user_id = ? WHERE beneficiario_user_id = ?", (anon_id, user_id)),
+        ("UPDATE voucher SET invited_user_id = ? WHERE invited_user_id = ?", (anon_id, user_id)),
+        ("UPDATE voucher_eventi SET attore_user_id = ? WHERE attore_user_id = ?", (anon_id, user_id)),
+        ("UPDATE audit_cambi_piano SET user_id = ? WHERE user_id = ?", (anon_id, user_id)),
     ):
         try:
             conn.execute(sql, params)

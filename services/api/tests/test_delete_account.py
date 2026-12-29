@@ -38,7 +38,14 @@ def env_auth(tmp_path, monkeypatch):
 
 
 def test_delete_account_workflow_completo(env_auth, tmp_path):
+    deleted_auth: list[str] = []
+
+    class _FakeAuth:
+        def delete_user(self, user_id: str) -> None:
+            deleted_auth.append(user_id)
+
     app = create_app(str(env_auth))
+    app.state.supabase_auth_admin = _FakeAuth()
     client = TestClient(app)
 
     token = _crea_token(UUID_DEL, "todelete@example.com")

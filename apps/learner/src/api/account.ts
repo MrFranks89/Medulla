@@ -345,7 +345,7 @@ export { requestPasswordReset } from './accountRecovery';
 
 export async function deleteAccount(): Promise<void> {
   const r = await authedFetch('/account/me', { method: 'DELETE' });
-  if (!r.ok && r.status !== 204 && r.status !== 404) {
+  if (!r.ok && r.status !== 204) {
     const err = await r.json().catch(() => ({}));
     throw new Error(apiErrorMessage(err, "Impossibile eliminare l'account."));
   }
