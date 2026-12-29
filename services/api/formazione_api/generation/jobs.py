@@ -7,6 +7,7 @@ from typing import Any
 import uuid
 
 from ..account.db import DB_OPERATIONAL_ERRORS, applica_migrazioni, db_transaction, open_db, resolve_db_path
+from .job_liveness import ACTIVE_JOB_STATES, job_e_orfano
 from .rate_limit_coord import USER_FRIENDLY_429_MESSAGE
 
 
@@ -17,18 +18,6 @@ def _apri_e_assicura(db_target: Path | str | None):
     except DB_OPERATIONAL_ERRORS:
         applica_migrazioni(conn)
     return conn
-
-
-def _lease_attivo_per_estrazione(conn: Any, user_id: str, extraction_id: str, now_iso: str) -> bool:
-    ext_key = f"extraction:{user_id}:{extraction_id}"
-    try:
-        row = conn.execute(
-            "SELECT 1 FROM generazione_lease WHERE lease_key = ? AND scade_il > ?",
-            (ext_key, now_iso),
-        ).fetchone()
-        return row is not None
-    except DB_OPERATIONAL_ERRORS:
-        return False
 
 
 def crea_o_riusa_job(
@@ -60,15 +49,15 @@ def crea_o_riusa_job(
             ).fetchone()
             if attivo:
                 job = dict(attivo)
-                if job["stato"] in ("queued", "waiting_retry") or _lease_attivo_per_estrazione(conn, user_id, extraction_id, now_iso):
+                if not job_e_orfano(job, now):
                     return job, True
                 conn.execute(
                     """
                     UPDATE draft_jobs
                     SET stato = 'failed', errore_code = 'interrupted_after_restart',
                         errore_message = 'Generazione interrotta per riavvio del server: riprova per riprendere dai blocchi salvati.',
-                        aggiornato_il = ?
-                    WHERE job_id = ?
+                        owner_token = NULL, aggiornato_il = ?
+                    WHERE job_id = ? AND stato IN ('queued', 'running', 'waiting_retry')
                     """,
                     (now_iso, job["job_id"]),
                 )
@@ -195,7 +184,10 @@ def ottieni_job_attivo(
         conn.close()
     if not row:
         return None
-    return ottieni_job(db_target, row["job_id"], user_id=user_id)
+    job = ottieni_job(db_target, row["job_id"], user_id=user_id)
+    if job is None or job.get("stato") not in ACTIVE_JOB_STATES:
+        return None
+    return job
 
 
 def completa_job(db_target: Path | str | None, job_id: str, *, draft_id: str, blocchi_totali: int) -> bool:
@@ -259,8 +251,9 @@ def ottieni_job(
     user_id: str,
     verifica_lease_attivo: bool = True,
 ) -> dict[str, Any] | None:
-    """Restituisce il job solo al proprietario; se running senza lease attivo lo marca recuperabile."""
-    now_iso = datetime.now(timezone.utc).isoformat()
+    """Restituisce il job solo al proprietario; se non terminale senza esecutore vivo lo marca recuperabile."""
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
     conn = _apri_e_assicura(db_target)
     try:
         row = conn.execute("SELECT * FROM draft_jobs WHERE job_id = ?", (job_id,)).fetchone()
@@ -269,27 +262,19 @@ def ottieni_job(
         job = dict(row)
         if job["user_id"] != user_id:
             return None
-        if (
-            verifica_lease_attivo
-            and job["stato"] == "running"
-            and not _lease_attivo_per_estrazione(conn, user_id, job["extraction_id"], now_iso)
-        ):
-            # Evita race condition all'avvio del thread: verifica solo se il lease manca dopo 2s dall'avvio o su chiamata esplicita.
-            updated_dt = datetime.fromisoformat(str(job["aggiornato_il"]).replace("Z", "+00:00"))
-            age_s = (datetime.now(timezone.utc) - updated_dt).total_seconds()
-            if age_s >= 2.0 or job.get("owner_token") == "orphaned_test":
-                with db_transaction(conn):
-                    conn.execute(
-                        """
-                        UPDATE draft_jobs
-                        SET stato = 'failed', errore_code = 'interrupted_after_restart',
-                            errore_message = 'Generazione interrotta: puoi riprendere dai blocchi salvati.',
-                            aggiornato_il = ?
-                        WHERE job_id = ? AND stato = 'running'
-                        """,
-                        (now_iso, job_id),
-                    )
-                job = dict(conn.execute("SELECT * FROM draft_jobs WHERE job_id = ?", (job_id,)).fetchone())
+        if verifica_lease_attivo and job["stato"] in ACTIVE_JOB_STATES and job_e_orfano(job, now):
+            with db_transaction(conn):
+                conn.execute(
+                    """
+                    UPDATE draft_jobs
+                    SET stato = 'failed', errore_code = 'interrupted_after_restart',
+                        errore_message = 'Generazione interrotta: puoi riprendere dai blocchi salvati.',
+                        owner_token = NULL, aggiornato_il = ?
+                    WHERE job_id = ? AND stato IN ('queued', 'running', 'waiting_retry')
+                    """,
+                    (now_iso, job_id),
+                )
+            job = dict(conn.execute("SELECT * FROM draft_jobs WHERE job_id = ?", (job_id,)).fetchone())
         return job
     finally:
         conn.close()

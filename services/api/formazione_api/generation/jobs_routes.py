@@ -29,6 +29,7 @@ from ..generation.jobs import (
     ottieni_job,
     ottieni_job_attivo,
 )
+from ..generation.job_liveness import mantieni_job_vivo
 from ..generation.job_views import vista_job as _vista_job
 from ..generation_routes import ConceptTreeRequest, GenerationRequest, _generation_http_error
 from ..pagine_non_lette import messaggio_blocco
@@ -133,30 +134,31 @@ def start_generation_job(identifier: str, body: GenerationRequest, request: Requ
     def _run_job() -> None:
         aggiorna_progresso_job(base_dir, job_id, blocchi_completati=int(stima["blocchiSalvati"]), stato="running")
         try:
-            result = genera_con_tetto(
-                da_generare,
-                provider,
-                store,
-                draft_id,
-                escluse=body.excludePages,
-                ricomincia=body.restart,
-                scope=scope,
-                user_id=user_id,
-                title=body.title.strip(),
-                acknowledge_warnings=body.acknowledgeWarnings,
-                questions_per_check=body.questionsPerCheck,
-                exam_mode=body.examMode,
-                passing_score_check=body.passingScoreCheck,
-                passing_score_gate=body.passingScoreGate,
-                max_attempts=body.maxAttempts,
-                annullamento=lambda: chiesto(key_annullo),
-                on_progress=lambda done, total: aggiorna_progresso_job(
-                    base_dir, job_id, blocchi_completati=done, blocchi_totali=total, saved_chunks=done
-                ),
-                on_waiting_retry=lambda wait_s, res_at: imposta_waiting_retry_job(
-                    base_dir, job_id, retry_after_seconds=wait_s, resume_at=res_at
-                ),
-            )
+            with mantieni_job_vivo(base_dir, job_id):
+                result = genera_con_tetto(
+                    da_generare,
+                    provider,
+                    store,
+                    draft_id,
+                    escluse=body.excludePages,
+                    ricomincia=body.restart,
+                    scope=scope,
+                    user_id=user_id,
+                    title=body.title.strip(),
+                    acknowledge_warnings=body.acknowledgeWarnings,
+                    questions_per_check=body.questionsPerCheck,
+                    exam_mode=body.examMode,
+                    passing_score_check=body.passingScoreCheck,
+                    passing_score_gate=body.passingScoreGate,
+                    max_attempts=body.maxAttempts,
+                    annullamento=lambda: chiesto(key_annullo),
+                    on_progress=lambda done, total: aggiorna_progresso_job(
+                        base_dir, job_id, blocchi_completati=done, blocchi_totali=total, saved_chunks=done
+                    ),
+                    on_waiting_retry=lambda wait_s, res_at: imposta_waiting_retry_job(
+                        base_dir, job_id, retry_after_seconds=wait_s, resume_at=res_at
+                    ),
+                )
             saved_draft = {"id": draft_id, "status": "draft", "revision": 1, **registra_esclusione(result, body.excludePages)}
             saved_draft["status"] = "draft"
             salva_bozza_e_indicizza(
@@ -263,20 +265,21 @@ def start_concept_tree_job(
             aggiorna_progresso_job(base_dir, job_id, blocchi_completati=done, blocchi_totali=total, saved_chunks=done)
 
         try:
-            genera_mappa_con_tetto(
-                extraction,
-                provider,
-                store,
-                corsa_id=job_id,
-                escluse=exclude_pages,
-                scope=scope,
-                user_id=user_id,
-                annullamento=lambda: chiesto(key_annullo),
-                on_progress=_on_map_progress,
-                on_waiting_retry=lambda wait_s, res_at: imposta_waiting_retry_job(
-                    base_dir, job_id, retry_after_seconds=wait_s, resume_at=res_at, saved_chunks=latest_saved[0]
-                ),
-            )
+            with mantieni_job_vivo(base_dir, job_id):
+                genera_mappa_con_tetto(
+                    extraction,
+                    provider,
+                    store,
+                    corsa_id=job_id,
+                    escluse=exclude_pages,
+                    scope=scope,
+                    user_id=user_id,
+                    annullamento=lambda: chiesto(key_annullo),
+                    on_progress=_on_map_progress,
+                    on_waiting_retry=lambda wait_s, res_at: imposta_waiting_retry_job(
+                        base_dir, job_id, retry_after_seconds=wait_s, resume_at=res_at, saved_chunks=latest_saved[0]
+                    ),
+                )
             completa_job(base_dir, job_id, draft_id=identifier, blocchi_totali=tot)
         except SpesaRifiuto as rifiuto:
             fallisci_job(base_dir, job_id, code=rifiuto.code, message=str(rifiuto), saved_chunks=latest_saved[0])
@@ -361,4 +364,13 @@ def cancel_generation_job(job_id: str, request: Request) -> dict[str, Any]:
         raise HTTPException(404, {"code": "JOB_NOT_FOUND", "message": "Job di generazione non trovato."})
     kind_key = "mappa" if (job.get("job_kind") or "course") == "concept_tree" else "corso"
     chiedi(chiave_annullamento(user_id, job["extraction_id"], kind_key))
-    return {"cancelled": True, "jobId": job_id}
+    fallisci_job(
+        base_dir,
+        job_id,
+        stato="cancelled",
+        code="cancelled",
+        message="Generazione annullata dall'utente.",
+        saved_chunks=int(job.get("saved_chunks") or 0),
+    )
+    updated = ottieni_job(base_dir, job_id, user_id=user_id, verifica_lease_attivo=False) or job
+    return {"cancelled": True, "jobId": job_id, "status": updated["stato"]}

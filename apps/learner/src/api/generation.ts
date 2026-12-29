@@ -178,11 +178,26 @@ export async function startGenerationJob(
   return result as GenerationJobStatus;
 }
 
+export class GenerationJobHttpError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = 'GenerationJobHttpError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
 export async function getGenerationJob(jobId: string): Promise<GenerationJobStatus> {
   const response = await authedFetch(`/generation/jobs/${jobId}`);
-  const result = await response.json();
+  const result = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(apiErrorMessage(result, 'Stato generazione non disponibile.'));
+    throw new GenerationJobHttpError(
+      apiErrorMessage(result, 'Stato generazione non disponibile.'),
+      response.status,
+      apiErrorCode(result) ?? undefined,
+    );
   }
   const parsed = result as GenerationJobStatus & { conceptTree?: RawConceptTree };
   if (parsed.draft?.course) {

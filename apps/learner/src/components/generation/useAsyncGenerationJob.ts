@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ConceptTree } from '@formazione/contracts';
 import {
   cancelGenerationJob,
+  GenerationJobHttpError,
   getActiveGenerationJob,
   getGenerationJob,
   recoverDraft,
@@ -101,15 +102,39 @@ export function useAsyncGenerationJob({
         }
         setActiveJob(status);
         scheduleNextPoll(status, pollJob);
-      } catch {
+      } catch (err) {
         if (!aliveRef.current) return;
+        const status =
+          err instanceof GenerationJobHttpError
+            ? err.status
+            : typeof (err as { status?: unknown })?.status === 'number'
+              ? ((err as { status: number }).status)
+              : null;
+        if (status === 404) {
+          clearTimer();
+          setActiveJob(null);
+          onStoppedRef.current({
+            jobId,
+            jobKind,
+            extractionId,
+            status: 'failed',
+            progress: { completed: 0, total: 0 },
+            savedChunks: 0,
+            error: {
+              code: 'JOB_NOT_FOUND',
+              message:
+                'La generazione non è più presente sul server. Puoi avviarla di nuovo dai blocchi salvati.',
+            },
+          });
+          return;
+        }
         clearTimer();
         timerRef.current = setTimeout(() => {
           void pollJob(jobId);
         }, POLL_WAITING_MIN_MS);
       }
     },
-    [clearTimer, jobKind, scheduleNextPoll],
+    [clearTimer, extractionId, jobKind, scheduleNextPoll],
   );
 
   const attachJob = useCallback(
