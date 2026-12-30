@@ -325,78 +325,44 @@ describe('Punto 2.1: Duelli collegati end-to-end (HTTP reale mockato a livello f
     let renderer!: ReactTestRenderer.ReactTestRenderer;
     act(() => {
       renderer = ReactTestRenderer.create(
-        <ThemeProvider>
-          <AuthConfigProvider authRequired={true}>
-            <ProfileNetworkScreen initialTab="duels" />
-          </AuthConfigProvider>
-        </ThemeProvider>,
+        <ThemeProvider><AuthConfigProvider authRequired={true}><ProfileNetworkScreen initialTab="duels" /></AuthConfigProvider></ThemeProvider>,
       );
     });
-    await flush();
-    await flush();
+    await flush(); await flush();
 
     // Anche il piano Base vede il pulsante per inserire un codice invito!
-    const joinBtn = renderer.root.findByProps({ accessibilityLabel: 'Inserisci un codice duello per unirti' });
-    await act(async () => {
-      joinBtn.props.onPress();
-    });
+    await act(async () => { renderer.root.findByProps({ accessibilityLabel: 'Inserisci un codice duello per unirti' }).props.onPress(); });
     await flush();
 
     // Inserisce il codice e cerca l'anteprima
     const inviteModal = renderer.root.findByType(DuelInvitePreviewModal);
     expect(inviteModal.props.visible).toBe(true);
-    const codeInput = inviteModal.findByType(TextInput);
-    await act(async () => {
-      codeInput.props.onChangeText('DUE-55443322');
-    });
-    const lookupBtn = inviteModal.findByProps({ accessibilityLabel: 'Cerca invito duello' });
-    await act(async () => {
-      await lookupBtn.props.onPress();
-    });
+    await act(async () => { inviteModal.findByType(TextInput).props.onChangeText('DUE-55443322'); });
+    await act(async () => { await inviteModal.findByProps({ accessibilityLabel: 'Cerca invito duello' }).props.onPress(); });
     await flush();
 
     expect(readAllText(renderer)).toContain('Storia Moderna');
     expect(readAllText(renderer)).toContain('Marco Pro');
 
     // Accetta la sfida
-    const acceptBtn = renderer.root.findByProps({ accessibilityLabel: 'Accetta sfida ed entra nel duello' });
-    await act(async () => {
-      await acceptBtn.props.onPress();
-    });
-    await flush();
-    await flush();
-
+    await act(async () => { await inviteModal.findByProps({ accessibilityLabel: 'Accetta sfida ed entra nel duello' }).props.onPress(); });
+    await flush(); await flush();
     expect(fetchCalls.some((c) => c.url.endsWith('/duels/d-join-1/accept') && c.method === 'POST')).toBe(true);
 
     // Apri il duello accettato -> chiama /start e mostra domanda 1
-    const openDuelBtn = renderer.root.findByProps({ accessibilityLabel: 'Apri duello su Storia Moderna' });
-    await act(async () => {
-      await openDuelBtn.props.onPress();
-    });
-    await flush();
-    await flush();
-
+    await act(async () => { await renderer.root.findByProps({ accessibilityLabel: 'Apri duello su Storia Moderna' }).props.onPress(); });
+    await flush(); await flush();
     expect(fetchCalls.some((c) => c.url.endsWith('/duels/d-join-1/start') && c.method === 'POST')).toBe(true);
     expect(readAllText(renderer)).toContain('Anno scoperta America?');
 
     // Rispondi a entrambe le domande e consegna -> chiama /submit con le scelte reali
     const playModal = renderer.root.findByType(DuelPlayModal);
-    const radios = () =>
-      playModal.findAllByType(TouchableOpacity).filter((b) => b.props.accessibilityRole === 'radio');
-    act(() => {
-      radios()[0].props.onPress();
-    });
-    act(() => {
-      playModal.findByProps({ accessibilityLabel: 'Prossima Domanda' }).props.onPress();
-    });
-    act(() => {
-      radios()[1].props.onPress();
-    });
-    await act(async () => {
-      await playModal.findByProps({ accessibilityLabel: 'Consegna Prova' }).props.onPress();
-    });
-    await flush();
-    await flush();
+    const radios = () => playModal.findAllByType(TouchableOpacity).filter((b) => b.props.accessibilityRole === 'radio');
+    act(() => { radios()[0].props.onPress(); });
+    act(() => { playModal.findByProps({ accessibilityLabel: 'Prossima Domanda' }).props.onPress(); });
+    act(() => { radios()[1].props.onPress(); });
+    await act(async () => { await playModal.findByProps({ accessibilityLabel: 'Consegna Prova' }).props.onPress(); });
+    await flush(); await flush();
 
     const submitCall = fetchCalls.find((c) => c.url.endsWith('/duels/d-join-1/submit') && c.method === 'POST');
     expect(submitCall).toBeTruthy();
