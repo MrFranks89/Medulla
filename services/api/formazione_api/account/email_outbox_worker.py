@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import inspect
 import logging
 from pathlib import Path
 import threading
@@ -16,6 +17,7 @@ from .email_outbox import (
     NoopEmailProvider,
     sanifica_errore_email,
 )
+from .email_templates import costruisci_html_invito_da_testo
 
 logger = logging.getLogger("formazione_api.email_worker")
 
@@ -187,11 +189,26 @@ def process_outbox_worker_tick(
         tentativi = int(item["tentativi"]) + 1
         max_t = int(item["max_tentativi"])
         try:
-            prov.send(
-                to_email=item["destinatario_email"],
-                subject=item["oggetto"],
-                body_text=item["corpo_testo"],
+            body_html = (
+                costruisci_html_invito_da_testo(item["oggetto"], item["corpo_testo"])
+                if item.get("tipo_destinatario") == "invitee"
+                else None
             )
+            send_kwargs: dict[str, Any] = {
+                "to_email": item["destinatario_email"],
+                "subject": item["oggetto"],
+                "body_text": item["corpo_testo"],
+            }
+            if body_html:
+                try:
+                    sig = inspect.signature(prov.send)
+                    if "body_html" in sig.parameters or any(
+                        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                    ):
+                        send_kwargs["body_html"] = body_html
+                except (TypeError, ValueError):
+                    pass
+            prov.send(**send_kwargs)
             conn = open_db(resolve_db_path(db_target))
             try:
                 with db_transaction(conn):

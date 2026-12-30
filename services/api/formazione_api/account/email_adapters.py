@@ -55,7 +55,7 @@ class SmtpEmailProvider:
         self.timeout = timeout
         self._smtp_factory = smtp_factory
 
-    def send(self, *, to_email: str, subject: str, body_text: str) -> None:
+    def send(self, *, to_email: str, subject: str, body_text: str, body_html: str | None = None) -> None:
         dest = (to_email or "").strip()
         if "@" not in dest:
             raise PermanentEmailError("Indirizzo email destinatario non valido.")
@@ -64,6 +64,8 @@ class SmtpEmailProvider:
         msg["To"] = dest
         msg["Subject"] = subject
         msg.set_content(body_text)
+        if body_html:
+            msg.add_alternative(body_html, subtype="html")
 
         factory = self._smtp_factory or (smtplib.SMTP_SSL if self.use_ssl else smtplib.SMTP)
         try:
@@ -101,11 +103,13 @@ class ResendEmailProvider:
         self.timeout = timeout
         self._http_client = http_client
 
-    def send(self, *, to_email: str, subject: str, body_text: str) -> None:
+    def send(self, *, to_email: str, subject: str, body_text: str, body_html: str | None = None) -> None:
         dest = (to_email or "").strip()
         if "@" not in dest:
             raise PermanentEmailError("Indirizzo email destinatario non valido.")
-        payload = {"from": self.from_email, "to": [dest], "subject": subject, "text": body_text}
+        payload: dict[str, Any] = {"from": self.from_email, "to": [dest], "subject": subject, "text": body_text}
+        if body_html:
+            payload["html"] = body_html
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
         owns_client = self._http_client is None
         client = self._http_client or httpx.Client(timeout=self.timeout)

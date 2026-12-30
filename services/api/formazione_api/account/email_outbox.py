@@ -37,11 +37,14 @@ class MockEmailProvider:
         self._fail_times = fail_times
         self._fail_always = fail_always
 
-    def send(self, *, to_email: str, subject: str, body_text: str) -> None:
+    def send(self, *, to_email: str, subject: str, body_text: str, body_html: str | None = None) -> None:
         self.attempts += 1
         if self._fail_always or self.attempts <= self._fail_times:
             raise RuntimeError("Errore temporaneo provider SMTP mock.")
-        self.sent.append({"to": to_email, "subject": subject, "body": body_text})
+        record: dict[str, str] = {"to": to_email, "subject": subject, "body": body_text}
+        if body_html:
+            record["html"] = body_html
+        self.sent.append(record)
 
 
 class EmailProviderDisabledError(RuntimeError):
@@ -51,7 +54,7 @@ class EmailProviderDisabledError(RuntimeError):
 class NoopEmailProvider:
     """Provider di default sicuro: non invia email reali e non marca mai i messaggi come inviati."""
 
-    def send(self, *, to_email: str, subject: str, body_text: str) -> None:
+    def send(self, *, to_email: str, subject: str, body_text: str, body_html: str | None = None) -> None:
         logger.warning("email_outbox.noop: invio disabilitato (EMAIL_PROVIDER=noop, subject=%s)", subject)
         raise EmailProviderDisabledError(
             "EMAIL_PROVIDER_NOT_CONFIGURED: invio email disabilitato (EMAIL_PROVIDER=noop)."
