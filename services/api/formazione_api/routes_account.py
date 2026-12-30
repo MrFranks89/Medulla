@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 
-from .account.auth import utente_corrente
+from .account.auth import utente_corrente, utente_corrente_self_delete
 from .account.config import get_supabase_url, is_auth_required
 from .account.corsi import CoursesStorageError, elenco_corsi_utente, elimina_corso_utente
 from .account.db import resolve_db_path
@@ -21,6 +21,7 @@ from .storage import get_user_store
 
 router = APIRouter(tags=["account"])
 public_router = APIRouter(tags=["auth"])
+self_delete_router = APIRouter(tags=["account"])
 
 
 class QuizUsageRequest(BaseModel):
@@ -224,11 +225,11 @@ def delete_account_course(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.delete("/account/me", status_code=status.HTTP_204_NO_CONTENT)
-@router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
+@self_delete_router.delete("/account/me", status_code=status.HTTP_204_NO_CONTENT)
+@self_delete_router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
 def delete_me(
     request: Request,
-    utente: Utente = Depends(utente_corrente),
+    utente: Utente = Depends(utente_corrente_self_delete),
 ) -> Response:
     """Elimina completamente l'account corrente (Storage + Supabase Auth + DB, riprendibile su errore)."""
     if not is_auth_required() or utente.user_id == "local":

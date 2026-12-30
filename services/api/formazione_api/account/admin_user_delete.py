@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import shutil
 from pathlib import Path
 from typing import Any
@@ -193,26 +194,33 @@ def elimina_utente_admin(
         conn.close()
 
     def _marca_fallimento(fase: str, code: str, msg: str, status_code: int) -> None:
-        c_err = open_db(db_path)
         try:
-            with db_transaction(c_err):
-                ts = _now_iso()
-                c_err.execute(
-                    "UPDATE eliminazioni_account_job SET stato = 'failed', ultimo_errore = ?, aggiornato_il = ? WHERE user_id = ?",
-                    (f"{fase}:{code}", ts, target_user_id),
-                )
-                _registra_audit_admin(
-                    c_err,
-                    azione="user_delete_failed",
-                    target_user_id=target_user_id,
-                    target_email=expected_email,
-                    attore=attore,
-                    dettagli={"fase": fase, "code": code},
-                    now_iso=ts,
-                )
-        finally:
-            c_err.close()
-        raise AdminActionError(code, msg, status_code)
+            c_err = open_db(db_path)
+            try:
+                with db_transaction(c_err):
+                    ts = _now_iso()
+                    c_err.execute(
+                        "UPDATE eliminazioni_account_job SET stato = 'failed', ultimo_errore = ?, aggiornato_il = ? WHERE user_id = ?",
+                        (f"{fase}:{code}", ts, target_user_id),
+                    )
+                    _registra_audit_admin(
+                        c_err,
+                        azione="user_delete_failed",
+                        target_user_id=target_user_id,
+                        target_email=expected_email,
+                        attore=attore,
+                        dettagli={"fase": fase, "code": code},
+                        now_iso=ts,
+                    )
+            finally:
+                c_err.close()
+        except Exception:
+            logging.getLogger("formazione_api.admin_user_delete").warning(
+                "Impossibile aggiornare job admin-delete a failed per target_user_id=%s fase=%s",
+                target_user_id,
+                fase,
+            )
+        raise AdminActionError(code, msg, status_code) from None
 
     if not step_auth:
         client = auth_admin_client or create_supabase_auth_admin_client()
@@ -252,36 +260,49 @@ def elimina_utente_admin(
         finally:
             c2.close()
 
-    c3 = open_db(db_path)
     try:
-        with db_transaction(c3):
-            if not step_db:
-                _pulisci_db_e_anonimizza(c3, target_user_id)
-            done_iso = _now_iso()
-            c3.execute(
-                """
-                UPDATE eliminazioni_account_job
-                SET step_db_done = 1, stato = 'completed', ultimo_errore = NULL,
-                    aggiornato_il = ?, completato_il = ?
-                WHERE user_id = ?
-                """,
-                (done_iso, done_iso, target_user_id),
-            )
-            _registra_audit_admin(
-                c3,
-                azione="user_delete_complete",
-                target_user_id=target_user_id,
-                target_email=expected_email,
-                attore=attore,
-                dettagli={"step_auth_done": 1, "step_storage_done": 1, "step_db_done": 1},
-                now_iso=done_iso,
-            )
-            job_fin = dict(
+        c3 = open_db(db_path)
+        try:
+            with db_transaction(c3):
+                if not step_db:
+                    _pulisci_db_e_anonimizza(c3, target_user_id)
+                done_iso = _now_iso()
                 c3.execute(
-                    "SELECT * FROM eliminazioni_account_job WHERE user_id = ?",
-                    (target_user_id,),
-                ).fetchone()
-            )
-        return {"deleted": True, "idempotent": False, "user_id": target_user_id, "job": job_fin}
-    finally:
-        c3.close()
+                    """
+                    UPDATE eliminazioni_account_job
+                    SET step_db_done = 1, stato = 'completed', ultimo_errore = NULL,
+                        aggiornato_il = ?, completato_il = ?
+                    WHERE user_id = ?
+                    """,
+                    (done_iso, done_iso, target_user_id),
+                )
+                _registra_audit_admin(
+                    c3,
+                    azione="user_delete_complete",
+                    target_user_id=target_user_id,
+                    target_email=expected_email,
+                    attore=attore,
+                    dettagli={"step_auth_done": 1, "step_storage_done": 1, "step_db_done": 1},
+                    now_iso=done_iso,
+                )
+                job_fin = dict(
+                    c3.execute(
+                        "SELECT * FROM eliminazioni_account_job WHERE user_id = ?",
+                        (target_user_id,),
+                    ).fetchone()
+                )
+            return {"deleted": True, "idempotent": False, "user_id": target_user_id, "job": job_fin}
+        finally:
+            c3.close()
+    except AdminActionError:
+        raise
+    except Exception:
+        logging.getLogger("formazione_api.admin_user_delete").exception(
+            "Admin delete final DB cleanup failed for target_user_id=%s", target_user_id
+        )
+        _marca_fallimento(
+            "db",
+            "DB_DELETE_FAILED",
+            "Errore temporaneo durante la pulizia finale dell'account nel database. Riprova per completare.",
+            503,
+        )

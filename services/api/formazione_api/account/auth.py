@@ -1,6 +1,7 @@
 """Dependency FastAPI utente_corrente per la verifica del JWT e lazy provisioning."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import re
 from typing import Any
 from fastapi import Header, HTTPException, Request
@@ -15,7 +16,12 @@ from .config import (
 from .db import resolve_db_path
 from .jwks import get_jwks_cache
 from .modelli import UTENTE_LOCALE, Utente
-from .repo_utenti import get_or_create_utente, is_utente_eliminato
+from .repo_utenti import (
+    get_or_create_utente,
+    is_utente_eliminato,
+    ottieni_utente,
+    puo_riprendere_self_delete,
+)
 
 UUID_REGEX = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
@@ -31,15 +37,13 @@ def _solleva_401(code: str, message: str) -> None:
     )
 
 
-def utente_corrente(
+def _risolvi_utente_corrente(
     request: Request,
-    authorization: str | None = Header(default=None),
+    authorization: str | None,
+    *,
+    consenti_ripresa_self_delete: bool = False,
 ) -> Utente:
-    """Dependency FastAPI per l'autenticazione.
-
-    - Se AUTH_REQUIRED=false: ritorna UTENTE_LOCALE senza leggere header, senza DB, senza rete.
-    - Se AUTH_REQUIRED=true: valida il Bearer token JWT Supabase e provvede l'utente lazy.
-    """
+    """Verifica il JWT Supabase e risolve l'utente corrente (tombstone sempre attivi sulle rotte normali)."""
     if not is_auth_required():
         request.state.utente = UTENTE_LOCALE
         return UTENTE_LOCALE
@@ -132,6 +136,21 @@ def utente_corrente(
     db_path = resolve_db_path(base_dir)
 
     if is_utente_eliminato(db_path, sub):
+        if consenti_ripresa_self_delete and puo_riprendere_self_delete(db_path, sub):
+            utente_esistente = ottieni_utente(db_path, sub)
+            if utente_esistente is not None:
+                request.state.utente = utente_esistente
+                return utente_esistente
+            now_dt = datetime.now(timezone.utc)
+            utente_ripresa = Utente(
+                user_id=sub,
+                email=email,
+                creato_il=now_dt,
+                aggiornato_il=now_dt,
+                ultimo_accesso_il=now_dt,
+            )
+            request.state.utente = utente_ripresa
+            return utente_ripresa
         _solleva_401("ACCOUNT_DELETED", "Questo account è stato eliminato.")
 
     user_meta = payload.get("user_metadata") or {}
@@ -147,3 +166,19 @@ def utente_corrente(
     )
     request.state.utente = utente
     return utente
+
+
+def utente_corrente(
+    request: Request,
+    authorization: str | None = Header(default=None),
+) -> Utente:
+    """Dependency FastAPI per l'autenticazione su tutte le rotte ordinarie."""
+    return _risolvi_utente_corrente(request, authorization, consenti_ripresa_self_delete=False)
+
+
+def utente_corrente_self_delete(
+    request: Request,
+    authorization: str | None = Header(default=None),
+) -> Utente:
+    """Dependency riservata a DELETE /account/me: consente ripresa solo di un proprio self-delete aperto."""
+    return _risolvi_utente_corrente(request, authorization, consenti_ripresa_self_delete=True)

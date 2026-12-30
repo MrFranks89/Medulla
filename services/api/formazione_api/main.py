@@ -19,7 +19,11 @@ from .generation_routes import router as generation_router
 from .generation.jobs_routes import router as generation_jobs_router
 from .impostazioni_routes import router as impostazioni_router
 from .routes import public_router as health_router, router
-from .routes_account import public_router as public_account_router, router as account_router
+from .routes_account import (
+    public_router as public_account_router,
+    router as account_router,
+    self_delete_router as self_delete_account_router,
+)
 from .account.routes_referral import router as referral_router
 from .account.routes_duelli import public_router as public_duelli_router, router as duelli_router
 from .account.routes_commerciale import public_router as public_billing_router, router as commerciale_router
@@ -140,6 +144,7 @@ def create_app(storage_dir=None):
     app.include_router(funzioni_router, dependencies=auth_deps)
     app.include_router(voice_recall_router, dependencies=auth_deps)
     app.include_router(account_router, dependencies=auth_deps)
+    app.include_router(self_delete_account_router)
     app.include_router(referral_router, dependencies=auth_deps)
     app.include_router(duelli_router, dependencies=auth_deps)
     app.include_router(commerciale_router, dependencies=auth_deps)

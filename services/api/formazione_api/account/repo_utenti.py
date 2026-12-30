@@ -260,6 +260,39 @@ def is_utente_eliminato(
             conn.close()
 
 
+def puo_riprendere_self_delete(
+    db_source: Path | str | sqlite3.Connection,
+    user_id: str,
+) -> bool:
+    """True SOLO se esiste un job self-delete aperto (in_progress/failed) non ancora finalizzato."""
+    close_on_exit = False
+    if is_db_connection(db_source):
+        conn = db_source
+    else:
+        conn = open_db(db_source)
+        close_on_exit = True
+
+    try:
+        if conn.execute("SELECT 1 FROM utenti_eliminati WHERE user_id = ?", (user_id,)).fetchone() is not None:
+            return False
+        try:
+            job = conn.execute(
+                """
+                SELECT 1 FROM eliminazioni_account_job
+                WHERE user_id = ?
+                  AND richiesto_da_user_id = ?
+                  AND stato IN ('in_progress', 'failed')
+                """,
+                (user_id, user_id),
+            ).fetchone()
+            return job is not None
+        except DB_OPERATIONAL_ERRORS:
+            return False
+    finally:
+        if close_on_exit:
+            conn.close()
+
+
 def elimina_utente_completo(
     db_source: Path | str | sqlite3.Connection,
     user_id: str,
