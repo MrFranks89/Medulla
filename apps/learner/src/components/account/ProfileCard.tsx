@@ -1,6 +1,7 @@
 import React from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { usePalette, useTheme } from '@formazione/civis-ui/src/ThemeProvider';
+import { isCloudProfileUser } from '@formazione/contracts';
 import { type ProfileCardProps } from './types';
 import { ACCOUNT_MICROCOPY } from './microcopy';
 import { ProfileDetails } from './ProfileDetails';
@@ -22,9 +23,9 @@ export function ProfileCard({
   const { authRequired } = useAuthConfig();
   const primaryColor = C.indigoLight || '#4f46e5';
 
-  const isLocalMode =
-    !authRequired || !utente || !utente.auth_required || utente.user_id === 'local';
-  const showAdminBadge = !isLocalMode && utente?.is_admin === true;
+  const isCloudUser = isCloudProfileUser(utente, authRequired);
+  const isLocalMode = !isCloudUser;
+  const showAdminBadge = isCloudUser && utente.is_admin === true;
   const piano = utente?.piano_effettivo ?? 'base';
   const isPro = piano === 'pro';
   const isUltra = piano === 'ultra';
@@ -62,8 +63,15 @@ export function ProfileCard({
         </View>
       </View>
 
-      {/* STATO MODALITÀ LOCALE O UTENTE AUTENTICATO */}
-      {isLocalMode ? (
+      {/* STATO CARICAMENTO, MODALITÀ LOCALE O UTENTE AUTENTICATO */}
+      {loading && !utente ? (
+        <View style={[styles.localBox, dark && { backgroundColor: C.surfaceHover, borderColor: C.border }]}>
+          <ActivityIndicator color={primaryColor} />
+          <Text style={[styles.localDesc, { textAlign: 'center', marginTop: 8, marginBottom: 0 }, dark && { color: C.textMuted }]}>
+            Caricamento del profilo in corso…
+          </Text>
+        </View>
+      ) : isLocalMode ? (
         <View
           style={[
             styles.localBox,

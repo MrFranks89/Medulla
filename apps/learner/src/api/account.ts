@@ -6,7 +6,7 @@ import {
   PatchMeRichiestaSchema,
 } from '@formazione/contracts';
 import { apiUrl } from './documents';
-import { apiErrorMessage } from './errors';
+import { apiErrorCode, apiErrorMessage } from './errors';
 import { buildAuthRedirectUrl } from './accountRecovery';
 
 const TOKEN_KEY = '@civis_auth_token';
@@ -229,13 +229,19 @@ export async function authedFetch(
 }
 
 export async function getMe(signal?: AbortSignal): Promise<UtenteVista> {
-  const r = await authedFetch('/me', {
-    method: 'GET',
-    signal,
-  });
-  const data = await r.json();
+  const r = await authedFetch('/me', { method: 'GET', signal });
+  const data = await r.json().catch(() => null);
   if (!r.ok) {
-    throw new Error(apiErrorMessage(data, 'Impossibile recuperare i dati dell’account.'));
+    const err = new Error(apiErrorMessage(data, 'Impossibile recuperare i dati dell’account.')) as Error & {
+      status?: number;
+      code?: string | null;
+    };
+    err.status = r.status;
+    err.code = apiErrorCode(data);
+    throw err;
+  }
+  if (!data || typeof data !== 'object') {
+    throw new Error('Risposta del profilo non valida. Riprova tra poco.');
   }
   return UtenteVistaSchema.parse(data);
 }

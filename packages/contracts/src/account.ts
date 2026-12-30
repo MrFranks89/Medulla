@@ -14,11 +14,20 @@ export const UtenteVistaSchema = z.object({
   corsi_extra_referral: z.number().int().nonnegative(),
   limite_effettivo: z.number().int().nonnegative().nullable(),
   corsi_usati: z.number().int().nonnegative(),
-  auth_required: z.boolean(),
+  auth_required: z.boolean().optional().default(true),
   permessi: PlanPermissionsSchema.nullable().optional(),
   quota_mensile: QuotaMensileStatoSchema.nullable().optional(),
 });
 export type UtenteVista = z.infer<typeof UtenteVistaSchema>;
+
+/** Un utente con user_id diverso da 'local' in ambiente authRequired è sempre un profilo cloud,
+ * anche se un payload server restituisse un flag auth_required incoerente. */
+export function isCloudProfileUser(
+  utente: UtenteVista | null | undefined,
+  authRequired: boolean,
+): utente is UtenteVista {
+  return Boolean(authRequired && utente && utente.user_id !== 'local');
+}
 
 export const CourseLimitReachedSchema = z.object({
   code: z.literal('COURSE_LIMIT_REACHED'),

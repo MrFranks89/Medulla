@@ -88,14 +88,20 @@ export function ProfileNetworkScreen({
     } catch (err) {
       const stillHasToken = await getAuthToken().catch(() => null);
       const msg = err instanceof Error ? err.message : '';
+      const errStatus = (err as { status?: number })?.status;
+      const errCode = (err as { code?: string | null })?.code;
+      const isAuthCode =
+        errCode === 'AUTH_TOKEN_MISSING' ||
+        errCode === 'AUTH_TOKEN_INVALID' ||
+        errCode === 'AUTH_TOKEN_EXPIRED' ||
+        errCode === 'ACCOUNT_DELETED';
       const isAuthErr =
+        errStatus === 401 ||
+        isAuthCode ||
         (authRequired && !stillHasToken) ||
-        /401|non autorizzat|sessione scaduta|token/i.test(msg);
+        /\b401\b|non autorizzat|sessione scaduta|accedi per continuare/i.test(msg);
       if (isAuthErr) {
-        setUtente(null);
-        setReferralStato(null);
-        setDuelli([]);
-        setAccountState('unauthenticated');
+        setUtente(null); setReferralStato(null); setDuelli([]); setAccountState('unauthenticated');
       } else {
         setLoadError(msg || 'Connessione non disponibile. Controlla la rete e riprova.');
         setAccountState('network_error');
@@ -208,7 +214,9 @@ export function ProfileNetworkScreen({
 
       <ScrollView contentContainerStyle={styles.content}>
         {activeTab === 'profile' &&
-          (accountState === 'network_error' && !utente ? (
+          (accountState === 'loading' && !utente ? (
+            <AccountStatusCard loading message="Caricamento del tuo profilo in corso…" />
+          ) : accountState === 'network_error' && !utente ? (
             <AccountStatusCard
               title="Impossibile verificare il tuo account"
               message={loadError || 'Connessione non disponibile. Controlla la rete e riprova.'}

@@ -7,8 +7,9 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { type UtenteVista } from '@formazione/contracts';
+import { isCloudProfileUser, type UtenteVista } from '@formazione/contracts';
 import { deleteAccount } from '../../api/account';
+import { useAuthConfig } from '../../state/AuthConfigContext';
 
 interface AccountDeletionSectionProps {
   utente: UtenteVista;
@@ -23,12 +24,13 @@ export function AccountDeletionSection({
   C,
   onDeleteAccount,
 }: AccountDeletionSectionProps) {
+  const { authRequired } = useAuthConfig();
   const [confirming, setConfirming] = useState(false);
   const [confirmText, setConfirmText] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (!utente.auth_required || utente.user_id === 'local') {
+  if (!isCloudProfileUser(utente, authRequired)) {
     return null;
   }
 

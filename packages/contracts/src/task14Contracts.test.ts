@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   PianoSchema,
   UtenteVistaSchema,
+  isCloudProfileUser,
   CourseLimitReachedSchema,
   PatchMeRichiestaSchema,
 } from './account';
@@ -38,6 +39,11 @@ describe('TASK-14 Zod Contracts', () => {
       });
       expect(vista.user_id).toBe('usr-12345');
       expect(vista.limite_effettivo).toBe(4);
+      expect(isCloudProfileUser(vista, true)).toBe(true);
+      expect(isCloudProfileUser({ ...vista, auth_required: false }, true)).toBe(true);
+      expect(isCloudProfileUser({ ...vista, user_id: 'local' }, true)).toBe(false);
+      expect(isCloudProfileUser(vista, false)).toBe(false);
+      expect(isCloudProfileUser(null, true)).toBe(false);
     });
 
     it('valida CourseLimitReached payload 403', () => {
