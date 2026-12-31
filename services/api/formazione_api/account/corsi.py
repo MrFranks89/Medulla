@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Optional
 
 from .db import DB_OPERATIONAL_ERRORS, applica_migrazioni, db_transaction, open_db, resolve_db_path
+from .duelli_regole import filtra_domande_eleggibili
 
 logger = logging.getLogger("formazione_api.account")
 
@@ -254,6 +255,7 @@ def elenco_corsi_utente(
             titolo = "Corso di formazione"
             modules_count: int | None = None
             questions_count: int | None = None
+            duel_eligible_count: int | None = None
             stato_corso = r['stato']
             metadata_status = 'ok'
             metadata_warning: str | None = None
@@ -277,7 +279,9 @@ def elenco_corsi_utente(
                         if isinstance(course_obj.get('modules'), list):
                             modules_count = len(course_obj['modules'])
                         if isinstance(course_obj.get('questions'), list):
-                            questions_count = len(course_obj['questions'])
+                            qs_list = course_obj['questions']
+                            questions_count = len(qs_list)
+                            duel_eligible_count = len(filtra_domande_eleggibili(qs_list))
                     elif c is not None:
                         metadata_status = 'unreadable'
                         metadata_warning = 'Metadati del corso danneggiati o non leggibili.'
@@ -300,6 +304,7 @@ def elenco_corsi_utente(
                 'updatedAt': r['aggiornato_il'],
                 'modulesCount': modules_count,
                 'questionsCount': questions_count,
+                'duelEligibleQuestionsCount': duel_eligible_count,
                 'rigenerazioniUsate': int(r['rigenerazioni_usate']),
                 'maxRigenerazioni': int(r['max_rigenerazioni']),
                 'rigenerazioniRimanenti': max(0, int(r['max_rigenerazioni']) - int(r['rigenerazioni_usate'])),

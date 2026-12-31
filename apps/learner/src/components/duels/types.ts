@@ -26,7 +26,12 @@ export interface DuelsHubCardProps {
 
 export interface CreateDuelModalProps {
   visible: boolean;
-  courses: Array<{ extraction_id: string; title: string; questionCount: number }>;
+  courses: Array<{
+    extraction_id: string;
+    title: string;
+    questionCount: number;
+    eligibleQuestionCount?: number;
+  }>;
   onClose: () => void;
   onDuelCreated: (duelloId: string, codiceInvito: string) => void;
 }

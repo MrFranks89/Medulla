@@ -94,7 +94,7 @@ describe('useDuelsState — modulo stato dedicato ai duelli (2.1)', () => {
           rigenerazioniRimanenti: 3,
         },
       ]),
-    ).toEqual([{ extraction_id: 'ext-1', title: 'Corso A', questionCount: 14 }]);
+    ).toEqual([{ extraction_id: 'ext-1', title: 'Corso A', questionCount: 14, eligibleQuestionCount: 14 }]);
   });
 
   it('espone messaggi chiari per invito scaduto, tempo scaduto, doppia consegna e annullamento negato', async () => {

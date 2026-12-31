@@ -174,7 +174,7 @@ describe('Punto 2.1: Duelli collegati end-to-end (HTTP reale mockato a livello f
     const createModal = renderer.root.findByType(CreateDuelModal);
     expect(createModal.props.visible).toBe(true);
     expect(createModal.props.courses).toEqual([
-      { extraction_id: 'ext-diritto-1', title: 'Diritto Pubblico', questionCount: 18 },
+      { extraction_id: 'ext-diritto-1', title: 'Diritto Pubblico', questionCount: 18, eligibleQuestionCount: 18 },
     ]);
 
     // Crea il duello: invia POST /duels con extraction_id reale

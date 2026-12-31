@@ -21,16 +21,23 @@ export interface DuelCourseOption {
   extraction_id: string;
   title: string;
   questionCount: number;
+  eligibleQuestionCount?: number;
 }
 
 export function mapCoursesForDuels(items: AccountCourseItem[]): DuelCourseOption[] {
   return items
     .filter((c) => typeof c.extractionId === 'string' && c.extractionId.trim().length > 0)
-    .map((c) => ({
-      extraction_id: c.extractionId,
-      title: c.title || 'Corso senza titolo',
-      questionCount: typeof c.questionsCount === 'number' ? c.questionsCount : 0,
-    }));
+    .map((c) => {
+      const total = typeof c.questionsCount === 'number' ? c.questionsCount : 0;
+      const eligible =
+        typeof c.duelEligibleQuestionsCount === 'number' ? c.duelEligibleQuestionsCount : total;
+      return {
+        extraction_id: c.extractionId,
+        title: c.title || 'Corso senza titolo',
+        questionCount: total,
+        eligibleQuestionCount: eligible,
+      };
+    });
 }
 
 export interface UseDuelsStateParams {

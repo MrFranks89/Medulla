@@ -362,6 +362,7 @@ export interface AccountCourseItem {
   updatedAt?: string;
   modulesCount?: number | null;
   questionsCount?: number | null;
+  duelEligibleQuestionsCount?: number | null;
   rigenerazioniUsate?: number;
   maxRigenerazioni?: number;
   rigenerazioniRimanenti?: number;

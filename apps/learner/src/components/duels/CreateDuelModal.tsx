@@ -14,6 +14,19 @@ import { type CreateDuelModalProps } from './types';
 import { DUELS_MICROCOPY } from './microcopy';
 import { createDuel } from '../../api/duels';
 
+const MIN_DUEL_QUESTIONS = 5;
+const QUESTION_OPTIONS = [5, 10, 15, 20] as const;
+
+function eligibleOf(c: CreateDuelModalProps['courses'][number]): number {
+  return typeof c.eligibleQuestionCount === 'number' ? c.eligibleQuestionCount : c.questionCount;
+}
+
+function defaultCountFor(eligible: number): number {
+  const valid = QUESTION_OPTIONS.filter((n) => n <= eligible);
+  if (!valid.length) return MIN_DUEL_QUESTIONS;
+  return valid.includes(10) ? 10 : valid[valid.length - 1];
+}
+
 export function CreateDuelModal({
   visible,
   courses,
@@ -23,19 +36,46 @@ export function CreateDuelModal({
   const C = usePalette(), { dark } = useTheme();
   const primaryColor = C.indigoLight || '#4f46e5';
 
-  const [selectedCourseId, setSelectedCourseId] = useState<string>(courses[0]?.extraction_id || '');
-  const [questionCount, setQuestionCount] = useState<number>(10);
+  const firstEligible = courses.find((c) => eligibleOf(c) >= MIN_DUEL_QUESTIONS);
+  const [selectedCourseId, setSelectedCourseId] = useState<string>(firstEligible?.extraction_id || '');
+  const [questionCount, setQuestionCount] = useState<number>(() =>
+    firstEligible ? defaultCountFor(eligibleOf(firstEligible)) : MIN_DUEL_QUESTIONS,
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [createdCode, setCreatedCode] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
+  const selectedCourse = courses.find((c) => c.extraction_id === selectedCourseId) || null;
+  const selectedEligible = selectedCourse ? eligibleOf(selectedCourse) : 0;
+  const hasAnyEligibleCourse = courses.some((c) => eligibleOf(c) >= MIN_DUEL_QUESTIONS);
+  const canCreate = Boolean(
+    selectedCourse && selectedEligible >= MIN_DUEL_QUESTIONS && questionCount <= selectedEligible,
+  );
+
   useEffect(() => {
-    if (!courses.length) { setSelectedCourseId(''); return; }
-    if (!courses.some((c) => c.extraction_id === selectedCourseId)) {
-      setSelectedCourseId(courses[0].extraction_id);
+    const eligibles = courses.filter((c) => eligibleOf(c) >= MIN_DUEL_QUESTIONS);
+    if (!eligibles.length) {
+      setSelectedCourseId('');
+      setQuestionCount(MIN_DUEL_QUESTIONS);
+      return;
     }
-  }, [courses, visible, selectedCourseId]);
+    const current = eligibles.find((c) => c.extraction_id === selectedCourseId) || eligibles[0];
+    if (current.extraction_id !== selectedCourseId) {
+      setSelectedCourseId(current.extraction_id);
+      setQuestionCount(defaultCountFor(eligibleOf(current)));
+    } else if (questionCount > eligibleOf(current)) {
+      setQuestionCount(defaultCountFor(eligibleOf(current)));
+    }
+  }, [courses, visible, selectedCourseId, questionCount]);
+
+  const handleSelectCourse = (c: CreateDuelModalProps['courses'][number]) => {
+    const elig = eligibleOf(c);
+    if (elig < MIN_DUEL_QUESTIONS) return;
+    setSelectedCourseId(c.extraction_id);
+    if (questionCount > elig) setQuestionCount(defaultCountFor(elig));
+    setError(null);
+  };
 
   const handleReset = () => {
     setError(null);
@@ -46,15 +86,15 @@ export function CreateDuelModal({
   };
 
   const handleCreate = async () => {
-    if (!selectedCourseId) {
-      setError('Seleziona un corso per generare il duello.');
+    if (!canCreate || !selectedCourse) {
+      setError(`Servono almeno ${MIN_DUEL_QUESTIONS} domande eleggibili per creare un duello.`);
       return;
     }
     setLoading(true);
     setError(null);
     try {
       const res = await createDuel({
-        extraction_id: selectedCourseId,
+        extraction_id: selectedCourse.extraction_id,
         n_domande: questionCount,
       });
       setCreatedCode(res.codice_invito);
@@ -72,9 +112,7 @@ export function CreateDuelModal({
       if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
         await navigator.clipboard.writeText(createdCode);
       }
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
+    } finally {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }
@@ -105,26 +143,15 @@ export function CreateDuelModal({
                 <Text style={[styles.successSubtitle, dark && { color: C.textMuted }]}>
                   {DUELS_MICROCOPY['create.successSubtitle']}
                 </Text>
-
                 <View style={[styles.codeBox, dark && { backgroundColor: C.surfaceHover, borderColor: C.border }]}>
                   <Text style={[styles.codeDisplay, { color: primaryColor }]}>{createdCode}</Text>
                 </View>
-
-                <TouchableOpacity
-                  style={[styles.primaryBtn, { backgroundColor: primaryColor }]}
-                  onPress={handleCopyCode}
-                  accessibilityRole="button"
-                >
+                <TouchableOpacity style={[styles.primaryBtn, { backgroundColor: primaryColor }]} onPress={handleCopyCode} accessibilityRole="button">
                   <Text style={styles.primaryBtnText}>
                     {copied ? '✓ Codice Copiato!' : DUELS_MICROCOPY['create.ctaCopyCode']}
                   </Text>
                 </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.secondaryBtn, dark && { backgroundColor: C.surfaceHover, borderColor: C.border }]}
-                  onPress={handleReset}
-                  accessibilityRole="button"
-                >
+                <TouchableOpacity style={[styles.secondaryBtn, dark && { backgroundColor: C.surfaceHover, borderColor: C.border }]} onPress={handleReset} accessibilityRole="button">
                   <Text style={[styles.secondaryBtnText, dark && { color: C.text }]}>
                     {DUELS_MICROCOPY['create.ctaDone']}
                   </Text>
@@ -141,6 +168,10 @@ export function CreateDuelModal({
                 <Text style={[styles.fieldLabel, dark && { color: C.text }]}>
                   {DUELS_MICROCOPY['create.selectCourse']}
                 </Text>
+                <Text style={[styles.helperText, dark && { color: C.textMuted }]}>
+                  Servono almeno {MIN_DUEL_QUESTIONS} domande eleggibili (scelta singola, scenario, intruso o correzione) per avviare un duello.
+                </Text>
+
                 <View style={styles.coursesList}>
                   {courses.length === 0 ? (
                     <Text style={[styles.noCoursesText, dark && { color: C.textMuted }]}>
@@ -148,18 +179,26 @@ export function CreateDuelModal({
                     </Text>
                   ) : (
                     courses.map((c) => {
-                      const isSelected = selectedCourseId === c.extraction_id;
+                      const elig = eligibleOf(c);
+                      const isEligible = elig >= MIN_DUEL_QUESTIONS;
+                      const missing = Math.max(0, MIN_DUEL_QUESTIONS - elig);
+                      const isSelected = isEligible && selectedCourseId === c.extraction_id;
+                      const meta = isEligible
+                        ? `${elig} domande eleggibili${c.questionCount > elig ? ` (${c.questionCount} totali)` : ''}`
+                        : `${elig} di ${MIN_DUEL_QUESTIONS} domande eleggibili (${missing === 1 ? 'manca 1 domanda' : `mancano ${missing} domande`}${c.questionCount > elig ? ` · ${c.questionCount} totali` : ''})`;
                       return (
                         <TouchableOpacity
                           key={c.extraction_id}
+                          disabled={!isEligible}
                           style={[
                             styles.courseOption,
+                            !isEligible && styles.courseOptionDisabled,
                             isSelected && { borderColor: primaryColor, backgroundColor: dark ? C.surfaceHover : '#eff6ff' },
                             dark && !isSelected && { backgroundColor: C.surfaceHover, borderColor: C.border },
                           ]}
-                          onPress={() => setSelectedCourseId(c.extraction_id)}
+                          onPress={() => handleSelectCourse(c)}
                           accessibilityRole="radio"
-                          accessibilityState={{ selected: isSelected }}
+                          accessibilityState={{ selected: isSelected, disabled: !isEligible }}
                         >
                           <Text
                             style={[
@@ -170,8 +209,8 @@ export function CreateDuelModal({
                           >
                             {c.title}
                           </Text>
-                          <Text style={[styles.courseOptionMeta, dark && { color: C.textMuted }]}>
-                            {c.questionCount} domande disponibili
+                          <Text style={[styles.courseOptionMeta, !isEligible && styles.ineligibleMeta, dark && isEligible && { color: C.textMuted }]}>
+                            {meta}
                           </Text>
                         </TouchableOpacity>
                       );
@@ -179,22 +218,34 @@ export function CreateDuelModal({
                   )}
                 </View>
 
+                {courses.length > 0 && !hasAnyEligibleCourse && (
+                  <View style={styles.warnBox}>
+                    <Text style={styles.warnText}>
+                      Nessun corso ha almeno {MIN_DUEL_QUESTIONS} domande eleggibili per il duello.
+                    </Text>
+                  </View>
+                )}
+
                 <Text style={[styles.fieldLabel, dark && { color: C.text }]}>
                   {DUELS_MICROCOPY['create.selectQuestions'](questionCount)}
                 </Text>
                 <View style={styles.questionButtonsRow}>
-                  {[5, 10, 15, 20].map((num) => {
-                    const isSelected = questionCount === num;
+                  {QUESTION_OPTIONS.map((num) => {
+                    const optionDisabled = !selectedCourse || num > selectedEligible;
+                    const isSelected = !optionDisabled && questionCount === num;
                     return (
                       <TouchableOpacity
                         key={num}
+                        disabled={optionDisabled}
                         style={[
                           styles.countBtn,
+                          optionDisabled && styles.countBtnDisabled,
                           isSelected && { backgroundColor: primaryColor, borderColor: primaryColor },
                           dark && !isSelected && { backgroundColor: C.surfaceHover, borderColor: C.border },
                         ]}
                         onPress={() => setQuestionCount(num)}
                         accessibilityRole="button"
+                        accessibilityState={{ disabled: optionDisabled, selected: isSelected }}
                       >
                         <Text
                           style={[
@@ -210,10 +261,15 @@ export function CreateDuelModal({
                 </View>
 
                 <TouchableOpacity
-                  style={[styles.primaryBtn, { backgroundColor: primaryColor, marginTop: 12 }]}
+                  style={[
+                    styles.primaryBtn,
+                    { backgroundColor: primaryColor, marginTop: 12 },
+                    (!canCreate || loading) && styles.primaryBtnDisabled,
+                  ]}
                   onPress={handleCreate}
-                  disabled={loading || courses.length === 0}
+                  disabled={loading || !canCreate}
                   accessibilityRole="button"
+                  accessibilityState={{ disabled: loading || !canCreate }}
                 >
                   {loading ? (
                     <ActivityIndicator color="#ffffff" />
@@ -231,167 +287,39 @@ export function CreateDuelModal({
 }
 
 const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.6)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 16,
-  },
-  container: {
-    width: '100%',
-    maxWidth: 440,
-    maxHeight: '90%',
-    backgroundColor: '#ffffff',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#e5e7eb',
-    overflow: 'hidden',
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f3f4f6',
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#111827',
-  },
-  closeBtn: {
-    width: 44,
-    height: 44,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  closeBtnText: {
-    fontSize: 20,
-    color: '#6b7280',
-    fontWeight: '600',
-  },
-  body: {
-    padding: 20,
-  },
-  formSection: {
-    gap: 12,
-  },
-  fieldLabel: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#374151',
-  },
-  coursesList: {
-    gap: 8,
-    marginBottom: 6,
-  },
-  courseOption: {
-    padding: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#d1d5db',
-    backgroundColor: '#ffffff',
-  },
-  courseOptionTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#1f2937',
-  },
-  courseOptionMeta: {
-    fontSize: 12,
-    color: '#6b7280',
-    marginTop: 2,
-  },
-  noCoursesText: {
-    fontSize: 13,
-    color: '#6b7280',
-    fontStyle: 'italic',
-  },
-  questionButtonsRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  countBtn: {
-    flex: 1,
-    height: 44,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#d1d5db',
-    backgroundColor: '#f9fafb',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  countBtnText: {
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  primaryBtn: {
-    height: 48,
-    borderRadius: 8,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  primaryBtnText: {
-    color: '#ffffff',
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  secondaryBtn: {
-    height: 48,
-    borderRadius: 8,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#d1d5db',
-    backgroundColor: '#ffffff',
-    marginTop: 10,
-  },
-  secondaryBtnText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#374151',
-  },
-  errorBox: {
-    backgroundColor: '#fee2e2',
-    borderWidth: 1,
-    borderColor: '#fca5a5',
-    borderRadius: 8,
-    padding: 10,
-  },
-  errorText: {
-    color: '#991b1b',
-    fontSize: 13,
-  },
-  successSection: {
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 10,
-  },
-  trophyIcon: {
-    fontSize: 48,
-  },
-  successSubtitle: {
-    fontSize: 14,
-    color: '#4b5563',
-    textAlign: 'center',
-    lineHeight: 20,
-  },
-  codeBox: {
-    width: '100%',
-    paddingVertical: 16,
-    borderRadius: 12,
-    backgroundColor: '#f3f4f6',
-    borderWidth: 1,
-    borderColor: '#e5e7eb',
-    alignItems: 'center',
-    marginVertical: 6,
-  },
-  codeDisplay: {
-    fontSize: 24,
-    fontWeight: '800',
-    letterSpacing: 2,
-  },
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', alignItems: 'center', padding: 16 },
+  container: { width: '100%', maxWidth: 440, maxHeight: '90%', backgroundColor: '#ffffff', borderRadius: 16, borderWidth: 1, borderColor: '#e5e7eb', overflow: 'hidden' },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
+  headerTitle: { fontSize: 18, fontWeight: '700', color: '#111827' },
+  closeBtn: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center' },
+  closeBtnText: { fontSize: 20, color: '#6b7280', fontWeight: '600' },
+  body: { padding: 20 },
+  formSection: { gap: 12 },
+  fieldLabel: { fontSize: 14, fontWeight: '600', color: '#374151' },
+  helperText: { fontSize: 12, color: '#6b7280', lineHeight: 17 },
+  coursesList: { gap: 8, marginBottom: 6 },
+  courseOption: { padding: 12, borderRadius: 8, borderWidth: 1, borderColor: '#d1d5db', backgroundColor: '#ffffff' },
+  courseOptionDisabled: { opacity: 0.55, backgroundColor: '#f3f4f6' },
+  courseOptionTitle: { fontSize: 14, fontWeight: '600', color: '#1f2937' },
+  courseOptionMeta: { fontSize: 12, color: '#6b7280', marginTop: 2 },
+  ineligibleMeta: { color: '#b45309', fontWeight: '600' },
+  noCoursesText: { fontSize: 13, color: '#6b7280', fontStyle: 'italic' },
+  warnBox: { backgroundColor: '#fef3c7', borderWidth: 1, borderColor: '#fcd34d', borderRadius: 8, padding: 10 },
+  warnText: { color: '#92400e', fontSize: 12, fontWeight: '600' },
+  questionButtonsRow: { flexDirection: 'row', gap: 10 },
+  countBtn: { flex: 1, height: 44, borderRadius: 8, borderWidth: 1, borderColor: '#d1d5db', backgroundColor: '#f9fafb', justifyContent: 'center', alignItems: 'center' },
+  countBtnDisabled: { opacity: 0.4 },
+  countBtnText: { fontSize: 15, fontWeight: '700' },
+  primaryBtn: { height: 48, borderRadius: 8, justifyContent: 'center', alignItems: 'center' },
+  primaryBtnDisabled: { opacity: 0.45 },
+  primaryBtnText: { color: '#ffffff', fontSize: 15, fontWeight: '600' },
+  secondaryBtn: { height: 48, borderRadius: 8, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: '#d1d5db', backgroundColor: '#ffffff', marginTop: 10 },
+  secondaryBtnText: { fontSize: 14, fontWeight: '600', color: '#374151' },
+  errorBox: { backgroundColor: '#fee2e2', borderWidth: 1, borderColor: '#fca5a5', borderRadius: 8, padding: 10 },
+  errorText: { color: '#991b1b', fontSize: 13 },
+  successSection: { alignItems: 'center', gap: 12, paddingVertical: 10 },
+  trophyIcon: { fontSize: 48 },
+  successSubtitle: { fontSize: 14, color: '#4b5563', textAlign: 'center', lineHeight: 20 },
+  codeBox: { width: '100%', paddingVertical: 16, borderRadius: 12, backgroundColor: '#f3f4f6', borderWidth: 1, borderColor: '#e5e7eb', alignItems: 'center', marginVertical: 6 },
+  codeDisplay: { fontSize: 24, fontWeight: '800', letterSpacing: 2 },
 });
