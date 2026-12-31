@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError
 
 from .generation.models import Course
+from .generation.qualita_contenuto import errori_qualita_corso
 from .routes import read_record
 from .storage import get_user_store
 
@@ -83,6 +84,11 @@ def publish_draft(identifier: str, body: PublishRequest, request: Request):
             course = Course.model_validate(draft['course']).model_dump()
         except ValidationError as error:
             raise HTTPException(422, f'Bozza non valida: correggere i contenuti prima di pubblicare. {_errori(error)}') from error
+        if problemi := errori_qualita_corso(course):
+            raise HTTPException(
+                422,
+                f"Impossibile pubblicare: rilevati contenuti segnaposto o incompleti ({'; '.join(problemi[:3])}).",
+            )
         snapshot = {**draft, 'id': identifier, 'status': 'published',
                     'revision': draft.get('revision', 1), 'course': course}
         store.save(identifier, 'course.json', snapshot)

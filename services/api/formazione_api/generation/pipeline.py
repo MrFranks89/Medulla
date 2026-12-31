@@ -7,6 +7,12 @@ from .bozze import errore_forma
 from .errors import GenerationError
 from .lezioni import calcola_copertura_fonti, raggruppa_slide_in_lezioni
 from .models import OPZIONI_VERO_FALSO, Course, ModuleDraft, Source, violazioni_domanda
+from .qualita_contenuto import (
+    chunk_correttivo_qualita,
+    chunk_correttivo_schema,
+    e_errore_schema_400,
+    errori_qualita_bozza_blocco,
+)
 from .rate_limit_coord import attendi_prima_di_dimezzare, esegui_con_coordinamento_rate_limit, is_rate_limit_error
 from .selection import create_provider
 from .soglia import SOGLIA_SUPERAMENTO_PERCENTO, errore_soglia_minima, soglia_minima, soglia_predefinita  # noqa: F401 (letti anche come pipeline.*)
@@ -119,54 +125,21 @@ def _chiama_provider_con_dimezzamento(
         raise
 
 
-def _e_errore_schema_400(error: BaseException) -> bool:
-    """Riconosce SOLO un 400 del provider dovuto a structured output non conforme allo schema JSON."""
-    if not isinstance(error, GenerationError) or error.code != 'provider_error':
-        return False
-    causa = error.causa if isinstance(error.causa, dict) else {}
-    if causa.get('statoHttp') != 400:
-        return False
-    testo = f"{causa.get('codice') or ''} {causa.get('messaggio') or ''} {error}".lower()
-    indicatori = ('json_validate_failed', 'does not match the expected schema', 'jsonschema:', 'failed_generation')
-    return any(ind in testo for ind in indicatori)
-
-
-def _chunk_correttivo_schema(chunk: Chunk) -> Chunk:
-    """Aggiunge una nota correttiva esplicita senza alterare il contenuto delle fonti originali."""
-    nota = SourcePiece(
-        chunk.pieces[0].source_id,
-        0,
-        0,
-        "\n\n[CORREZIONE SCHEMA: ogni elemento di questions deve avere prompt non vuoto (prompt.strip() non vuoto, "
-        "mai stringa vuota o soli spazi), explanation non vuota e sourceRefs non vuoti. Non inventare fonti.]\n",
-    )
-    return Chunk(chunk.id, chunk.pieces + (nota,))
-
-
-def _genera_blocco(i: int, chunk, provider, validator, questions_per_check: int | None = None,
-                   passing_score_check: int | None = None, passing_score_gate: int | None = None,
-                   fine_capitolo: bool = True, exam_mode: str = 'auto',
-                   max_attempts: int | None = None, verifica_lease=None,
-                   on_waiting_retry=None, sleep_fn=None, clock_fn=None, jitter_fn=None) -> dict:
-    """Genera il blocco i con retry correttivo 400, coordinamento 429, regole qualità e validatore."""
-    draft, usage, domande = None, [], []
+def _ottieni_bozza_blocco(chunk: Chunk, provider, usage: list[dict], *, verifica_lease=None,
+                          on_waiting_retry=None, sleep_fn=None, clock_fn=None, jitter_fn=None) -> ModuleDraft:
     schema_retried = False
     for attempt in range(2):
         if verifica_lease is not None and verifica_lease():
-            raise GenerationError(
-                'generation_lease_lost',
-                'Coordinamento generazione perso durante l’elaborazione: riprova per riprendere dai blocchi salvati.',
-            )
-        target_chunk = _chunk_correttivo_schema(chunk) if schema_retried else chunk
+            raise GenerationError('generation_lease_lost', 'Coordinamento generazione perso durante l’elaborazione: riprova per riprendere dai blocchi salvati.')
+        call_chunk = chunk_correttivo_schema(chunk) if schema_retried else chunk
         try:
-            draft, uso = _chiama_provider_con_dimezzamento(
-                target_chunk, provider,
-                on_waiting_retry=on_waiting_retry, sleep_fn=sleep_fn, clock_fn=clock_fn, jitter_fn=jitter_fn,
+            d_out, uso = _chiama_provider_con_dimezzamento(
+                call_chunk, provider, on_waiting_retry=on_waiting_retry, sleep_fn=sleep_fn, clock_fn=clock_fn, jitter_fn=jitter_fn,
             )
             usage.extend(uso)
-            break
+            return d_out
         except GenerationError as error:
-            if not schema_retried and _e_errore_schema_400(error):
+            if not schema_retried and e_errore_schema_400(error):
                 schema_retried = True
                 logger.warning('Errore schema 400 nel blocco %s: avvio 1 solo retry correttivo mirato', chunk.id)
                 continue
@@ -175,8 +148,20 @@ def _genera_blocco(i: int, chunk, provider, validator, questions_per_check: int 
             logger.warning('Validazione bozza fallita nel blocco %s (tentativo %d/2): %s', chunk.id, attempt + 1, error)
             if attempt == 1:
                 raise GenerationError('invalid_generated_content', f'Contenuto AI non valido nel blocco {chunk.id}: {error}') from error
+    raise GenerationError('invalid_generated_content', f'Contenuto AI non valido nel blocco {chunk.id}')
 
+
+def _genera_blocco(i: int, chunk, provider, validator, questions_per_check: int | None = None,
+                   passing_score_check: int | None = None, passing_score_gate: int | None = None,
+                   fine_capitolo: bool = True, exam_mode: str = 'auto',
+                   max_attempts: int | None = None, verifica_lease=None,
+                   on_waiting_retry=None, sleep_fn=None, clock_fn=None, jitter_fn=None) -> dict:
+    """Genera il blocco i con retry correttivo 400/qualità, coordinamento 429, regole qualità e validatore."""
+    usage: list[dict] = []
     allowed = {p.source_id for p in chunk.pieces}
+    module_id, lesson_id = f'module-{i}', f'lesson-{i}'
+    min_domande = questions_per_check if (questions_per_check is not None and questions_per_check > 0) else 1
+    call_kw = dict(verifica_lease=verifica_lease, on_waiting_retry=on_waiting_retry, sleep_fn=sleep_fn, clock_fn=clock_fn, jitter_fn=jitter_fn)
 
     def _valida_e_ripara(d) -> bool:
         for item in [*d.slides, *d.questions]:
@@ -185,62 +170,72 @@ def _genera_blocco(i: int, chunk, provider, validator, questions_per_check: int 
                 return False
         return True
 
+    def _valuta_domande(d: ModuleDraft):
+        ids_loc, scarti_loc, accettate_loc, domande_loc = [], [], [], []
+        for position, question in enumerate(d.questions, 1):
+            if errore := errore_forma(question):
+                scarti_loc.append(dict(moduleId=module_id, chunkId=chunk.id, position=position, kind=question.kind,
+                                       prompt=question.prompt, rule='forma_non_valida', message=errore, otherRules=[]))
+                continue
+            domanda = domanda_del_contratto(question, '', module_id, lesson_id)
+            if violazioni := violazioni_domanda(domanda):
+                (rule, message), *altre = violazioni
+                scarti_loc.append(dict(moduleId=module_id, chunkId=chunk.id, position=position, kind=question.kind,
+                                       prompt=question.prompt, rule=rule, message=message,
+                                       otherRules=[dict(rule=r, message=m) for r, m in altre]))
+                continue
+            accettate_loc.append((position, question, domanda))
+        if validator is not None and accettate_loc:
+            started = perf_counter()
+            non_concordi = set(validator.verifica(chunk, [d_it for _, _, d_it in accettate_loc]))
+            usage.append(call_usage(validator, chunk.id, round((perf_counter() - started) * 1000, 3)))
+            rimaste = []
+            for k, (position, question, domanda) in enumerate(accettate_loc):
+                if k in non_concordi:
+                    scarti_loc.append(dict(moduleId=module_id, chunkId=chunk.id, position=position, kind=question.kind,
+                                           prompt=question.prompt, rule='validazione_incrociata',
+                                           message='Il validatore indipendente non concorda con la risposta della bozza',
+                                           otherRules=[]))
+                    continue
+                rimaste.append((position, question, domanda))
+            accettate_loc = rimaste
+        for _, _, domanda in accettate_loc:
+            qid = f'question-{i}-{len(ids_loc) + 1}'
+            ids_loc.append(qid)
+            domande_loc.append({**domanda, 'id': qid})
+        return ids_loc, scarti_loc, domande_loc
+
+    draft = _ottieni_bozza_blocco(chunk, provider, usage, **call_kw)
     if not _valida_e_ripara(draft):
         logger.info('sourceRefs non concordi nel blocco %s: avvio retry riparatore con istruzioni esplicite', chunk.id)
-        pezzo_guida = SourcePiece(list(allowed)[0], 0, 0,
-                                  f"\n\n[ID FONTI VALIDI PER QUESTO BLOCCO: {', '.join(sorted(allowed))}. USA ESCLUSIVAMENTE QUESTI ID IN sourceRefs]\n")
-        chunk_guida = Chunk(chunk.id, chunk.pieces + (pezzo_guida,))
+        pezzo_guida = SourcePiece(list(allowed)[0], 0, 0, f"\n\n[ID FONTI VALIDI PER QUESTO BLOCCO: {', '.join(sorted(allowed))}. USA ESCLUSIVAMENTE QUESTI ID IN sourceRefs]\n")
         try:
             started = perf_counter()
-            draft_rip = ModuleDraft.model_validate(provider.module(chunk_guida))
+            draft_rip = ModuleDraft.model_validate(provider.module(Chunk(chunk.id, chunk.pieces + (pezzo_guida,))))
             usage.append(call_usage(provider, chunk.id, round((perf_counter() - started) * 1000, 3)))
-            if _valida_e_ripara(draft_rip):
-                draft = draft_rip
-            else:
+            if not _valida_e_ripara(draft_rip):
                 raise GenerationError('invented_source', 'La risposta AI cita una fonte assente dal blocco')
+            draft = draft_rip
         except Exception:
             raise GenerationError('invented_source', 'La risposta AI cita una fonte assente dal blocco')
 
-    module_id, lesson_id = f'module-{i}', f'lesson-{i}'
-    ids, scarti_blocco, accettate = [], [], []
-    for position, question in enumerate(draft.questions, 1):
-        # Forma del campo (bozze.errore_forma): una domanda malformata si scarta da sola, prima di
-        # costruirla nel contratto; nessun nuovo tentativo, il resto del modulo resta.
-        if errore := errore_forma(question):
-            scarti_blocco.append(dict(moduleId=module_id, chunkId=chunk.id, position=position, kind=question.kind,
-                                      prompt=question.prompt, rule='forma_non_valida', message=errore, otherRules=[]))
-            continue
-        # L'id definitivo si assegna dopo il validatore: gli scarti non consumano numerazione.
-        domanda = domanda_del_contratto(question, '', module_id, lesson_id)
-        if violazioni := violazioni_domanda(domanda):
-            (rule, message), *altre = violazioni
-            scarti_blocco.append(dict(moduleId=module_id, chunkId=chunk.id, position=position, kind=question.kind,
-                                      prompt=question.prompt, rule=rule, message=message,
-                                      otherRules=[dict(rule=r, message=m) for r, m in altre]))
-            continue
-        accettate.append((position, question, domanda))
-    if validator is not None and accettate:
-        started = perf_counter()
-        non_concordi = set(validator.verifica(chunk, [d for _, _, d in accettate]))
-        usage.append(call_usage(validator, chunk.id, round((perf_counter() - started) * 1000, 3)))
-        rimaste = []
-        for k, (position, question, domanda) in enumerate(accettate):
-            if k in non_concordi:
-                scarti_blocco.append(dict(moduleId=module_id, chunkId=chunk.id, position=position, kind=question.kind,
-                                          prompt=question.prompt, rule='validazione_incrociata',
-                                          message='Il validatore indipendente non concorda con la risposta della bozza',
-                                          otherRules=[]))
-                continue
-            rimaste.append((position, question, domanda))
-        accettate = rimaste
-    for _, _, domanda in accettate:
-        qid = f'question-{i}-{len(ids) + 1}'
-        ids.append(qid)
-        domande.append({**domanda, 'id': qid})
+    problemi_qualita = errori_qualita_bozza_blocco(draft)
+    ids, scarti_blocco, domande = _valuta_domande(draft)
+    if problemi_qualita or len(ids) < min_domande:
+        motivo = '; '.join(problemi_qualita[:3]) if problemi_qualita else f'solo {len(ids)} domande valide su {min_domande} richieste'
+        logger.warning('Blocco %s non supera qualità/completezza (%s): avvio 1 retry correttivo', chunk.id, motivo)
+        draft_retry = _ottieni_bozza_blocco(chunk_correttivo_qualita(chunk, motivo=motivo, min_domande=min_domande), provider, usage, **call_kw)
+        if _valida_e_ripara(draft_retry):
+            draft = draft_retry
+            problemi_qualita = errori_qualita_bozza_blocco(draft)
+            ids, scarti_blocco, domande = _valuta_domande(draft)
+
+    if problemi_qualita:
+        raise GenerationError('invalid_generated_content', f"Contenuto AI non valido nel blocco {chunk.id}: rilevati testi segnaposto o incompleti ({'; '.join(problemi_qualita[:3])}). Nessun corso è stato marcato pronto.")
     if not ids:
-        # Un modulo senza domande non è un modulo valido: il blocco fallisce come prima dello scarto.
-        raise GenerationError('invalid_generated_content', f'Contenuto AI non valido: {avviso_scarti(len(scarti_blocco))} '
-                              f'nel blocco {chunk.id} ({", ".join(s["rule"] for s in scarti_blocco)}), nessuna rimasta')
+        raise GenerationError('invalid_generated_content', f'Contenuto AI non valido: {avviso_scarti(len(scarti_blocco))} nel blocco {chunk.id} ({", ".join(s["rule"] for s in scarti_blocco)}), nessuna rimasta')
+    if len(ids) < min_domande:
+        raise GenerationError('incomplete_quiz_generation', f"Generazione incompleta nel blocco {chunk.id}: richieste {min_domande} domande valide per verifica, ma ne {'è stata prodotta solo 1' if len(ids) == 1 else f'sono state prodotte solo {len(ids)}'}. Nessun corso è stato marcato pronto.")
     # Conserva l'intero pool valido di domande del modulo (Blocco E): niente taglio distruttivo.
     pool_size = len(ids)
     questions_per_attempt = (

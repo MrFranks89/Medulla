@@ -95,7 +95,12 @@ def _generation_http_error(error: GenerationError, *, is_admin: bool = True) -> 
         status = 503
     elif error.code in ('cancelled', 'generation_lease_lost'):
         status = 409
-    elif error.code.startswith('provider_') or error.code in ('invalid_generated_content', 'invented_source', 'invalid_course'):
+    elif error.code.startswith('provider_') or error.code in (
+        'invalid_generated_content',
+        'incomplete_quiz_generation',
+        'invented_source',
+        'invalid_course',
+    ):
         status = 502
     else:
         status = 422
