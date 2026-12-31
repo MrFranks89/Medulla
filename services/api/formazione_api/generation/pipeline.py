@@ -221,7 +221,7 @@ def _genera_blocco(i: int, chunk, provider, validator, questions_per_check: int 
 
     problemi_qualita = errori_qualita_bozza_blocco(draft)
     ids, scarti_blocco, domande = _valuta_domande(draft)
-    if problemi_qualita or len(ids) < min_domande:
+    if problemi_qualita or (0 < len(ids) < min_domande):
         motivo = '; '.join(problemi_qualita[:3]) if problemi_qualita else f'solo {len(ids)} domande valide su {min_domande} richieste'
         logger.warning('Blocco %s non supera qualità/completezza (%s): avvio 1 retry correttivo', chunk.id, motivo)
         draft_retry = _ottieni_bozza_blocco(chunk_correttivo_qualita(chunk, motivo=motivo, min_domande=min_domande), provider, usage, **call_kw)

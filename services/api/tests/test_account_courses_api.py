@@ -118,7 +118,7 @@ def test_generazione_crea_una_sola_voce_in_account_courses_e_preserva_rigenerazi
     assert len(courses) == 1
     assert courses[0]["extractionId"] == draft_id
     assert courses[0]["title"] == "Corso Sicurezza M02"
-    assert courses[0]["questionsCount"] == 1
+    assert courses[0]["questionsCount"] == 2
 
     # L'apertura del corso risponde 200
     assert client.get(f"/drafts/{draft_id}").status_code == 200

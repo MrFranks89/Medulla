@@ -13,7 +13,7 @@ _PLACEHOLDER_INLINE_RE = re.compile(
     r"\b(?:"
     r"titolo\s+slide(?:\s+\d+(?:\.\d+)*)?|"
     r"testo\s+slide(?:\s+\d+(?:\.\d+)*)?|"
-    r"contenuto\s+slide(?:\s+\d+(?:\.\d+)*)?|"
+    r"contenuto\s+slide\s+\d+(?:\.\d+)*|"
     r"titolo\s+modulo\s+\d+(?:\.\d+)*|"
     r"titolo\s+lezione\s+\d+(?:\.\d+)*|"
     r"lorem\s+ipsum|"
@@ -32,7 +32,8 @@ _PLACEHOLDER_INLINE_RE = re.compile(
 # Pattern che valgono come segnaposto quando rappresentano l'INTERO testo del campo
 _PLACEHOLDER_FULL_RE = re.compile(
     r"^(?:"
-    r"(?:slide|titolo|testo|contenuto|domanda|opzione)\s+\d+(?:\.\d+)*"
+    r"(?:slide|testo|contenuto|domanda|opzione)\s+\d+(?:\.\d+)*"
+    r"|titolo\s+\d+\.\d+(?:\.\d+)*"
     r"|n/?a|tbd|todo|\.{3,}|-{3,}"
     r")$",
     re.IGNORECASE,

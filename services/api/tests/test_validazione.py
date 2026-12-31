@@ -333,7 +333,7 @@ class TestRotta:
                 'usage': uso})
 
         client, endpoint, inviate = self.prepara(tmp_path, monkeypatch, risposta)
-        response = client.post(endpoint, json={'title': 'Corso validato'})
+        response = client.post(endpoint, json={'title': 'Corso validato', 'questionsPerCheck': 1})
         assert response.status_code == 201, response.text
         risultato = response.json()
         assert [q['prompt'] for q in risultato['course']['questions']] == ['Cosa leggere?']

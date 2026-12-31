@@ -16,8 +16,12 @@ class Provider:
                     slides=[dict(heading='Procedura', body='Leggere il manuale', highlight='Verificare', sourceRefs=[source]),
                             dict(heading='Dettagli', body='Leggere il manuale', highlight='', sourceRefs=[source]),
                             dict(heading='Esempio', body='Leggere il manuale', highlight='', sourceRefs=[source])],
-                    questions=[bozza(kind='single', rationales=['', ''], difficulty='base', prompt='Cosa leggere?', options=['Il manuale', 'Un romanzo'], correctIndex=0,
-                                    explanation='La procedura è nel manuale.', sourceRefs=[source])])
+                    questions=[
+                        bozza(kind='single', rationales=['', ''], difficulty='base', prompt='Cosa leggere?', options=['Il manuale', 'Un romanzo'], correctIndex=0,
+                              explanation='La procedura è nel manuale.', sourceRefs=[source]),
+                        bozza(kind='single', rationales=['', ''], difficulty='base', prompt='Quando leggere il manuale?', options=['Prima di iniziare', 'Dopo la chiusura'], correctIndex=0,
+                              explanation='Il manuale va letto prima di iniziare la procedura.', sourceRefs=[source]),
+                    ])
 
 
 def test_generation_not_configured_http(client, monkeypatch):
@@ -163,7 +167,7 @@ def test_domanda_malformata_dal_fornitore_vero_arriva_negli_scarti_della_bozza(c
         sent.append(body)
         source = json.loads(body['messages'][0]['content'])[0]['sourceId']
         draft = Provider().module(type('Chunk', (), {'pieces': [type('Piece', (), {'source_id': source})]})())
-        draft['questions'].append({**draft['questions'][0], 'prompt': 'Domanda con la giusta fuori?', 'correctIndex': 7})
+        draft['questions'] = [draft['questions'][0], {**draft['questions'][0], 'prompt': 'Domanda con la giusta fuori?', 'correctIndex': 7}]
         return httpx2.Response(200, json={
             'id': 'msg_test', 'type': 'message', 'role': 'assistant', 'model': 'resolved-anthropic-model',
             'content': [{'type': 'text', 'text': json.dumps(draft)}], 'stop_reason': 'end_turn', 'stop_sequence': None,
@@ -181,7 +185,7 @@ def test_domanda_malformata_dal_fornitore_vero_arriva_negli_scarti_della_bozza(c
     monkeypatch.setenv('ANTHROPIC_MODEL', 'claude-haiku-5-5')
     doc = upload(client, 'appunti.txt', b'Leggere il manuale prima di iniziare.')
     extracted = extraction(client, doc, {'mode': 'all'}).json()
-    response = client.post(f"/extractions/{extracted['id']}/generate", json={'title': 'Corso con scarto'})
+    response = client.post(f"/extractions/{extracted['id']}/generate", json={'title': 'Corso con scarto', 'questionsPerCheck': 1})
     assert response.status_code == 201, response.text
     assert len(sent) == 1
     result = response.json()
