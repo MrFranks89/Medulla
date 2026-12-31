@@ -111,10 +111,17 @@ def sanitizza_nome_invitante(nome_visualizzato: str | None) -> str:
     return pulito[:60]
 
 
-def costruisci_link_invito(codice_referral: str, invite_token: str, app_base_url: str | None = None) -> str:
+def costruisci_link_invito(
+    codice_referral: str,
+    invite_token: str,
+    app_base_url: str | None = None,
+    email_destinatario: str | None = None,
+) -> str:
     base = get_public_app_url(app_base_url)
-    qs = urlencode({"ref": codice_referral, "invite": invite_token})
-    return f"{base}?{qs}"
+    params = {"ref": codice_referral, "invite": invite_token}
+    if email_destinatario and email_destinatario.strip():
+        params["email"] = email_destinatario.strip().lower()
+    return f"{base}?{urlencode(params)}"
 
 
 def costruisci_testo_invito(nome_visualizzato: str | None, link: str) -> tuple[str, str]:
@@ -184,13 +191,8 @@ def prepara_invito_whatsapp(
     link = costruisci_link_invito(codice, token, app_base_url)
     _, messaggio = costruisci_testo_invito(nome_visualizzato, link)
     return {
-        "invito_id": invito_id,
-        "codice": codice,
-        "invite_token": token,
-        "link": link,
-        "messaggio": messaggio,
-        "canale": "whatsapp",
-        "stato": "prepared",
+        "invito_id": invito_id, "codice": codice, "invite_token": token,
+        "link": link, "messaggio": messaggio, "canale": "whatsapp", "stato": "prepared",
     }
 
 
@@ -290,7 +292,7 @@ def crea_e_invia_invito_email(
                 token, token_hash = genera_token_invito()
                 invito_id = f"inv_{uuid4().hex[:20]}"
                 dedup_key = f"invite:{invito_id}"
-                link = costruisci_link_invito(codice, token, app_base_url)
+                link = costruisci_link_invito(codice, token, app_base_url, email_destinatario=dest_norm)
                 oggetto, corpo = costruisci_testo_invito(nome_visualizzato, link)
                 conn.execute(
                     """
@@ -303,14 +305,8 @@ def crea_e_invia_invito_email(
                     (invito_id, invitante_user_id, dest_norm, codice, token_hash, dedup_key, now_iso, scade_iso),
                 )
                 _inserisci_outbox_idempotente(
-                    conn,
-                    dedup_key=dedup_key,
-                    transaction_id=invito_id,
-                    tipo_destinatario="invitee",
-                    destinatario_email=dest_norm,
-                    oggetto=oggetto,
-                    corpo_testo=corpo,
-                    now_iso=now_iso,
+                    conn, dedup_key=dedup_key, transaction_id=invito_id, tipo_destinatario="invitee",
+                    destinatario_email=dest_norm, oggetto=oggetto, corpo_testo=corpo, now_iso=now_iso,
                 )
     finally:
         conn.close()

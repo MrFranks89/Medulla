@@ -1,10 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Modal,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -16,6 +14,7 @@ import {
   type AdminManagedPlan,
   type AdminUserSummary,
 } from '../../api/admin';
+import { AdminDeleteUserModal } from './AdminDeleteUserModal';
 
 const PLANS: AdminManagedPlan[] = ['base', 'pro', 'ultra'];
 const PLAN_RANK: Record<AdminManagedPlan, number> = { base: 0, pro: 1, ultra: 2 };
@@ -52,15 +51,17 @@ export function AdminUserManagementSection({
   const [roleSuccess, setRoleSuccess] = useState('');
 
   const [showDeleteModal, setShowDeleteModal] = useState(false);
-  const [confirmEmail, setConfirmEmail] = useState('');
+  const [confirmEmail, setConfirmEmail] = useState(user.email || '');
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const deleteInFlightRef = useRef(false);
 
   useEffect(() => {
     setPendingPlan(null); setPlanError(''); setPlanSuccess('');
     setPendingRoleAction(null); setRoleError(''); setRoleSuccess('');
-    setShowDeleteModal(false); setConfirmEmail(''); setDeleteError('');
-  }, [user.user_id]);
+    setShowDeleteModal(false); setConfirmEmail(user.email || ''); setDeleteError('');
+    deleteInFlightRef.current = false;
+  }, [user.user_id, user.email]);
 
   const anyBusy = planBusy || roleBusy || deleteBusy;
   const isBootstrapAdmin = user.is_admin === true && user.admin_source === 'environment';
@@ -114,14 +115,34 @@ export function AdminUserManagementSection({
     }
   }
 
+  function openDeleteModal() {
+    setDeleteError('');
+    setConfirmEmail(user.email || '');
+    setShowDeleteModal(true);
+  }
+
+  function closeDeleteModal() {
+    if (deleteBusy || deleteInFlightRef.current) return;
+    setShowDeleteModal(false);
+    setDeleteError('');
+    setConfirmEmail(user.email || '');
+  }
+
+  function handleConfirmEmailChange(value: string) {
+    if (deleteBusy || deleteInFlightRef.current) return;
+    setConfirmEmail(value);
+    if (deleteError) setDeleteError('');
+  }
+
   async function confirmDelete() {
-    if (anyBusy) return;
+    if (anyBusy || deleteInFlightRef.current) return;
     const expected = (user.email || '').trim().toLowerCase();
     const typed = confirmEmail.trim().toLowerCase();
     if (!typed || (expected && typed !== expected)) {
       setDeleteError('Digita esattamente l’indirizzo email dell’utente per confermare.');
       return;
     }
+    deleteInFlightRef.current = true;
     setDeleteBusy(true);
     setDeleteError('');
     try {
@@ -131,6 +152,7 @@ export function AdminUserManagementSection({
     } catch (e) {
       setDeleteError(e instanceof Error ? e.message : 'Errore durante l’eliminazione.');
     } finally {
+      deleteInFlightRef.current = false;
       setDeleteBusy(false);
     }
   }
@@ -298,70 +320,23 @@ export function AdminUserManagementSection({
           accessibilityRole="button"
           accessibilityLabel="Elimina utente"
           disabled={anyBusy || isBootstrapAdmin}
-          onPress={() => {
-            setDeleteError('');
-            setConfirmEmail('');
-            setShowDeleteModal(true);
-          }}
+          onPress={openDeleteModal}
           style={[styles.dangerBtn, (anyBusy || isBootstrapAdmin) && styles.disabled]}
         >
           <Text style={styles.primaryBtnText}>Elimina utente</Text>
         </TouchableOpacity>
       </View>
 
-      <Modal
+      <AdminDeleteUserModal
         visible={showDeleteModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => {
-          if (!deleteBusy) setShowDeleteModal(false);
-        }}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalCard, { backgroundColor: dark ? C.surfaceDark : '#ffffff', borderColor: C.border }]}>
-            <Text style={styles.dangerTitle}>Conferma eliminazione definitiva</Text>
-            <Text style={[styles.confirmText, { color: C.text }]}>
-              Operazione irreversibile. Per procedere digita esattamente l’email dell’utente:{' '}
-              {user.email || user.user_id}
-            </Text>
-            <TextInput
-              accessibilityLabel="Conferma email utente da eliminare"
-              value={confirmEmail}
-              onChangeText={setConfirmEmail}
-              placeholder={user.email || 'email@esempio.it'}
-              autoCapitalize="none"
-              autoCorrect={false}
-              editable={!deleteBusy}
-              style={[styles.input, { color: C.text, borderColor: C.border }]}
-            />
-            {!!deleteError && <Text style={styles.errorText}>{deleteError}</Text>}
-            <View style={styles.rowWrap}>
-              <TouchableOpacity
-                accessibilityRole="button"
-                accessibilityLabel="Conferma eliminazione definitiva"
-                disabled={deleteBusy}
-                onPress={() => void confirmDelete()}
-                style={[styles.dangerBtn, deleteBusy && styles.disabled]}
-              >
-                {deleteBusy ? (
-                  <ActivityIndicator size="small" color="#ffffff" />
-                ) : (
-                  <Text style={styles.primaryBtnText}>Conferma eliminazione definitiva</Text>
-                )}
-              </TouchableOpacity>
-              <TouchableOpacity
-                accessibilityRole="button"
-                accessibilityLabel="Annulla eliminazione utente"
-                disabled={deleteBusy}
-                onPress={() => setShowDeleteModal(false)}
-                style={[styles.secondaryBtn, { borderColor: C.border }]}
-              >
-                <Text style={[styles.secondaryBtnText, { color: C.text }]}>Annulla</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
+        user={user}
+        confirmEmail={confirmEmail}
+        deleteBusy={deleteBusy}
+        deleteError={deleteError}
+        onChangeConfirmEmail={handleConfirmEmailChange}
+        onConfirm={() => void confirmDelete()}
+        onCancel={closeDeleteModal}
+      />
     </View>
   );
 }
@@ -392,7 +367,4 @@ const styles = StyleSheet.create({
   errorText: { color: '#b91c1c', fontSize: 13, fontWeight: '600' },
   okText: { color: '#047857', fontSize: 13, fontWeight: '600' },
   disabled: { opacity: 0.55 },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', alignItems: 'center', padding: 16 },
-  modalCard: { width: '100%', maxWidth: 440, borderRadius: 14, borderWidth: 1, padding: 18, gap: 12 },
-  input: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
 });

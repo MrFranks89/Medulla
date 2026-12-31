@@ -5,7 +5,7 @@ import { Text, TextInput } from 'react-native';
 import { ThemeProvider } from '@formazione/civis-ui/src/ThemeProvider';
 import { AuthScreen } from '../AuthScreen';
 import { resetResendCooldownForTests } from '../../api/authErrors';
-import { clearPendingInviteParams, getPendingInviteParams } from '../../state/inviteParams';
+import { clearPendingInviteParams, getPendingInviteParams, resetInviteParamsCacheForTests } from '../../state/inviteParams';
 import { setAuthToken } from '../../api/account';
 
 function allText(tree: ReactTestRenderer.ReactTestRenderer): string {
@@ -292,5 +292,105 @@ describe('D2 — Inviti diretti a registrazione, reinvio conferma email e distin
     expect(allText(tree)).toContain('Email già confermata: accesso effettuato.');
     expect(onAuthSuccess).toHaveBeenCalledTimes(1);
     act(() => tree.unmount());
+  });
+
+  it('5) link invito email con alias Gmail +...: precompila email, persiste dopo ricarica e indirizza il reinvio alla stessa email', async () => {
+    const prevWindow = (globalThis as any).window;
+    (globalThis as any).window = {
+      location: {
+        origin: 'https://www.francas.it',
+        pathname: '/provasito/formazione/medulla/app/',
+        search: '?ref=REF-ZX889900&invite=tokEmailAlias1234&email=mario.rossi%2Bcollaudo%40gmail.com',
+        hash: '',
+      },
+    };
+    const calls: Array<{ url: string; body?: string }> = [];
+    global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, body: typeof init?.body === 'string' ? init.body : undefined });
+      if (url.includes('/auth/v1/signup')) {
+        return jsonResp({ user: { id: 'u-alias-pend', email: 'mario.rossi+collaudo@gmail.com' }, session: null });
+      }
+      if (url.includes('/auth/v1/resend')) return jsonResp({}, 200);
+      return jsonResp({});
+    }) as unknown as typeof global.fetch;
+
+    try {
+      // A) Prima apertura dal link email: Crea un account aperto direttamente con referral + email alias completa
+      let tree!: ReactTestRenderer.ReactTestRenderer;
+      act(() => {
+        tree = ReactTestRenderer.create(
+          <ThemeProvider>
+            <AuthScreen onAuthSuccess={jest.fn()} />
+          </ThemeProvider>,
+        );
+      });
+      await flush();
+
+      expect(allText(tree)).toContain('Crea un account');
+      expect(tree.root.findByProps({ accessibilityLabel: 'Campo codice invito referral opzionale' }).props.value).toBe('REF-ZX889900');
+      expect(tree.root.findByProps({ accessibilityLabel: 'Campo email registrazione' }).props.value).toBe('mario.rossi+collaudo@gmail.com');
+      act(() => tree.unmount());
+
+      // B) Simulazione ricarica pagina senza query string e cache in-memory svuotata -> ripristina da AsyncStorage
+      (globalThis as any).window = {
+        location: {
+          origin: 'https://www.francas.it',
+          pathname: '/provasito/formazione/medulla/app/',
+          search: '',
+          hash: '',
+        },
+      };
+      resetInviteParamsCacheForTests();
+
+      act(() => {
+        tree = ReactTestRenderer.create(
+          <ThemeProvider>
+            <AuthScreen onAuthSuccess={jest.fn()} />
+          </ThemeProvider>,
+        );
+      });
+      await flush();
+
+      expect(allText(tree)).toContain('Crea un account');
+      expect(tree.root.findByProps({ accessibilityLabel: 'Campo email registrazione' }).props.value).toBe('mario.rossi+collaudo@gmail.com');
+      expect(tree.root.findByProps({ accessibilityLabel: 'Campo codice invito referral opzionale' }).props.value).toBe('REF-ZX889900');
+
+      // C) Registrazione pendente con email precompilata + reinvio conferma verso la stessa email (1 signup, 1 resend)
+      act(() => {
+        tree.root.findByProps({ accessibilityLabel: 'Campo password registrazione' }).props.onChangeText('Segreta123!');
+        tree.root.findByProps({ accessibilityLabel: 'Campo conferma password registrazione' }).props.onChangeText('Segreta123!');
+      });
+      await act(async () => {
+        await tree.root.findByProps({ accessibilityLabel: 'Completa registrazione' }).props.onPress();
+      });
+      await flush();
+
+      const signupCalls = calls.filter((c) => c.url.includes('/auth/v1/signup'));
+      expect(signupCalls).toHaveLength(1);
+      expect(JSON.parse(signupCalls[0].body || '{}')).toMatchObject({ email: 'mario.rossi+collaudo@gmail.com' });
+
+      const saved = await getPendingInviteParams();
+      expect(saved).toMatchObject({
+        referralCode: 'REF-ZX889900',
+        inviteToken: 'tokEmailAlias1234',
+        email: 'mario.rossi+collaudo@gmail.com',
+      });
+
+      await act(async () => {
+        await tree.root.findByProps({ accessibilityLabel: 'Reinvia email di conferma' }).props.onPress();
+      });
+      await flush();
+
+      const resendCalls = calls.filter((c) => c.url.includes('/auth/v1/resend'));
+      expect(resendCalls).toHaveLength(1);
+      expect(JSON.parse(resendCalls[0].body || '{}')).toMatchObject({
+        type: 'signup',
+        email: 'mario.rossi+collaudo@gmail.com',
+      });
+      act(() => tree.unmount());
+    } finally {
+      (globalThis as any).window = prevWindow;
+    }
   });
 });

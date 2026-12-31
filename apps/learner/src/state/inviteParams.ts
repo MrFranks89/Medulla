@@ -43,6 +43,7 @@ export async function captureInviteParamsFromLocation(): Promise<PendingInvitePa
     if (parsed.referralCode) await AsyncStorage.setItem(REF_STORAGE_KEY, parsed.referralCode);
     if (parsed.inviteToken) await AsyncStorage.setItem(TOKEN_STORAGE_KEY, parsed.inviteToken);
     if (parsed.email) await AsyncStorage.setItem(EMAIL_STORAGE_KEY, parsed.email);
+    else await AsyncStorage.removeItem(EMAIL_STORAGE_KEY);
   } catch {
     // Ignore ephemeral storage errors
   }
@@ -66,6 +67,10 @@ export async function getPendingInviteParams(): Promise<PendingInviteParams> {
   } catch {
     return { referralCode: '', inviteToken: '' };
   }
+}
+
+export function resetInviteParamsCacheForTests(): void {
+  cachedParams = null;
 }
 
 export async function clearPendingInviteParams(): Promise<void> {

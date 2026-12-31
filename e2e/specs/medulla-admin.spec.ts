@@ -59,6 +59,24 @@ async function setupAdminMocks(page: Page, opts: { isAdmin: boolean; piano: 'bas
         gaming_count: 0,
       },
       {
+        user_id: 'u-alias',
+        email: 'mario.rossi+collaudo@gmail.com',
+        nome_visualizzato: 'Mario Alias',
+        piano: 'pro',
+        account_status: 'active',
+        is_admin: false,
+        admin_source: null as 'console' | null,
+        admin_revocable: false,
+        registrato_il: '2026-12-12T10:00:00Z',
+        ultimo_accesso_il: '2026-12-28T10:00:00Z',
+        attivo_30_giorni: true,
+        documents_count: 1,
+        courses_count: 1,
+        duels_count: 0,
+        gamification_count: 0,
+        gaming_count: 0,
+      },
+      {
         user_id: 'u-deleted',
         email: 'eliminato@medulla.test',
         nome_visualizzato: null,
@@ -79,6 +97,8 @@ async function setupAdminMocks(page: Page, opts: { isAdmin: boolean; piano: 'bas
       },
     ],
   };
+
+  const deletePayloads: Array<{ uid: string; confirm_email: string }> = [];
 
   await page.route('**/*', async (route) => {
     const reqUrl = route.request().url();
@@ -158,9 +178,12 @@ async function setupAdminMocks(page: Page, opts: { isAdmin: boolean; piano: 'bas
       await fulfillJson(route, { changed: true, user_id: 'u-alice', is_admin: target.is_admin, admin_source: target.admin_source, admin_revocable: target.admin_revocable, admin_granted_by: 'boss@medulla.test', admin_granted_at: '2026-12-26T12:00:00Z' });
       return;
     }
-    if (p === '/admin/users/u-alice' && method === 'DELETE') {
-      state.users = state.users.filter((u) => u.user_id !== 'u-alice');
-      await fulfillJson(route, { deleted: true, idempotent: false, user_id: 'u-alice', job: { stato: 'completed' } });
+    if ((p === '/admin/users/u-alice' || p === '/admin/users/u-alias') && method === 'DELETE') {
+      const uid = p.split('/').pop()!;
+      const body = route.request().postDataJSON() as { confirm_email?: string } | null;
+      deletePayloads.push({ uid, confirm_email: String(body?.confirm_email ?? '') });
+      state.users = state.users.filter((u) => u.user_id !== uid);
+      await fulfillJson(route, { deleted: true, idempotent: false, user_id: uid, job: { stato: 'completed' } });
       return;
     }
     if (p === '/admin/email-status') {
@@ -234,6 +257,7 @@ async function setupAdminMocks(page: Page, opts: { isAdmin: boolean; piano: 'bas
     if (p === '/funzioni') return fulfillJson(route, { funzioni: [] });
     await fulfillJson(route, {});
   });
+  return { deletePayloads };
 }
 
 test.describe('Badge Amministratore e Gestione Utenti Admin (Desktop & Mobile)', () => {
@@ -311,5 +335,56 @@ test.describe('Badge Amministratore e Gestione Utenti Admin (Desktop & Mobile)',
 
     const hasOverflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2);
     expect(hasOverflow).toBe(false);
+  });
+
+  test('Eliminazione utente web: precaricamento alias +..., editabilità reale da tastiera, annulla/riapri e conferma', async ({ page }) => {
+    const { deletePayloads } = await setupAdminMocks(page, { isAdmin: true, piano: 'base' });
+    await page.goto('/');
+    await page.getByRole('button', { name: /Impostazioni/i }).click();
+    await expect(page.getByText('Console utenti e attività')).toBeVisible();
+
+    // 1) Apri utente con alias Gmail +...
+    await page.getByRole('button', { name: /Apri storico mario\.rossi\+collaudo@gmail\.com/i }).click();
+    await expect(page.getByText('Gestione account')).toBeVisible();
+    await page.getByRole('button', { name: 'Elimina utente' }).click();
+
+    const input = page.getByLabel('Conferma email utente da eliminare');
+    await expect(input).toBeVisible();
+    await expect(input).toHaveValue('mario.rossi+collaudo@gmail.com');
+
+    // Verifica reale su DOM web: <input> editabile, non readonly, non disabled
+    const domState = await input.evaluate((el) => {
+      const inp = el as HTMLInputElement;
+      return { tag: inp.tagName, readOnly: inp.readOnly, disabled: inp.disabled, value: inp.value };
+    });
+    expect(domState).toEqual({
+      tag: 'INPUT',
+      readOnly: false,
+      disabled: false,
+      value: 'mario.rossi+collaudo@gmail.com',
+    });
+
+    // 2) Selezione integrale, cancellazione e digitazione reale da tastiera (email canonica senza +...)
+    await input.click();
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.press('Backspace');
+    await expect(input).toHaveValue('');
+    await page.keyboard.type('mario.rossi@gmail.com');
+    await expect(input).toHaveValue('mario.rossi@gmail.com');
+
+    await page.getByRole('button', { name: 'Conferma eliminazione definitiva' }).click();
+    await expect(page.getByText('Digita esattamente l’indirizzo email dell’utente per confermare.')).toBeVisible();
+    expect(deletePayloads).toHaveLength(0);
+
+    // 3) Annulla e riapri: il campo torna precaricato con l'email completa dell'utente e senza errori
+    await page.getByRole('button', { name: 'Annulla eliminazione utente' }).click();
+    await page.getByRole('button', { name: 'Elimina utente' }).click();
+    await expect(input).toHaveValue('mario.rossi+collaudo@gmail.com');
+    await expect(page.getByText('Digita esattamente l’indirizzo email dell’utente per confermare.')).toHaveCount(0);
+
+    // 4) Conferma diretta con valore precaricato corretto -> 1 sola DELETE con email esatta
+    await page.getByRole('button', { name: 'Conferma eliminazione definitiva' }).click();
+    await expect(page.getByText('Utente mario.rossi+collaudo@gmail.com eliminato definitivamente.')).toBeVisible();
+    expect(deletePayloads).toEqual([{ uid: 'u-alias', confirm_email: 'mario.rossi+collaudo@gmail.com' }]);
   });
 });
