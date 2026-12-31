@@ -66,6 +66,10 @@ export function LoginView({
   loading,
   onLogin,
   onSwitchMode,
+  showResendConfirmation = false,
+  resending = false,
+  resendNotice = null,
+  onResendConfirmation,
 }: ViewProps & {
   email: string;
   setEmail: (s: string) => void;
@@ -74,6 +78,10 @@ export function LoginView({
   loading: boolean;
   onLogin: () => void;
   onSwitchMode: (mode: AuthMode) => void;
+  showResendConfirmation?: boolean;
+  resending?: boolean;
+  resendNotice?: string | null;
+  onResendConfirmation?: () => void;
 }) {
   return (
     <View style={styles.viewSection}>
@@ -110,6 +118,30 @@ export function LoginView({
           <Text style={styles.primaryBtnText}>{ACCOUNT_MICROCOPY['auth.login.ctaSubmit']}</Text>
         )}
       </TouchableOpacity>
+
+      {!!resendNotice && (
+        <View style={styles.successBox}>
+          <Text style={styles.successText}>{resendNotice}</Text>
+        </View>
+      )}
+
+      {showResendConfirmation && onResendConfirmation && (
+        <TouchableOpacity
+          style={[styles.secondaryBtn, dark && { borderColor: C.border, backgroundColor: C.surfaceHover }]}
+          onPress={onResendConfirmation}
+          disabled={resending}
+          accessibilityRole="button"
+          accessibilityLabel="Reinvia email di conferma"
+        >
+          {resending ? (
+            <ActivityIndicator color={primaryColor} />
+          ) : (
+            <Text style={[styles.secondaryBtnText, dark && { color: C.text }]}>
+              Reinvia email di conferma
+            </Text>
+          )}
+        </TouchableOpacity>
+      )}
 
       <TouchableOpacity onPress={() => onSwitchMode('reset_password')} style={styles.linkBtn} accessibilityRole="button">
         <Text style={[styles.linkBtnText, { color: primaryColor }]}>

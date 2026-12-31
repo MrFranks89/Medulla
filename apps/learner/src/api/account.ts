@@ -8,6 +8,7 @@ import {
 import { apiUrl } from './documents';
 import { apiErrorCode, apiErrorMessage } from './errors';
 import { buildAuthRedirectUrl } from './accountRecovery';
+import { classifySupabaseAuthError, networkAuthError } from './authErrors';
 
 const TOKEN_KEY = '@civis_auth_token';
 const REFRESH_TOKEN_KEY = '@civis_refresh_token';
@@ -293,56 +294,49 @@ export async function signUpWithEmail(
   const { url, anonKey } = requireSupabaseConfig();
   // Il link di conferma email usa redirect_to nella query REST Supabase (/auth/v1/signup?redirect_to=...),
   // preservando origine e sottopercorso correnti senza options.email_redirect_to nel body.
-  const r = await fetch(buildAuthRedirectUrl(url, '/auth/v1/signup'), {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      apikey: anonKey,
-    },
-    body: JSON.stringify({
-      email,
-      password,
-      data: {
-        nome_visualizzato: options?.nome_visualizzato || undefined,
-        referral_code: options?.referral_code || undefined,
-        invite_token: options?.invite_token || undefined,
-      },
-    }),
-  });
-  const data = await r.json();
-  if (!r.ok) {
-    throw new Error(apiErrorMessage(data, 'Registrazione fallita.'));
+  let r: Response;
+  try {
+    r = await fetch(buildAuthRedirectUrl(url, '/auth/v1/signup'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: anonKey },
+      body: JSON.stringify({
+        email,
+        password,
+        data: {
+          nome_visualizzato: options?.nome_visualizzato || undefined,
+          referral_code: options?.referral_code || undefined,
+          invite_token: options?.invite_token || undefined,
+        },
+      }),
+    });
+  } catch {
+    throw networkAuthError();
   }
-  const accessToken = data.session?.access_token ?? data.access_token;
-  const refreshToken = data.session?.refresh_token ?? data.refresh_token;
+  const data = await r.json().catch(() => null);
+  if (!r.ok) throw classifySupabaseAuthError(r.status, data, 'Registrazione fallita.');
+  const accessToken = data?.session?.access_token ?? data?.access_token;
+  const refreshToken = data?.session?.refresh_token ?? data?.refresh_token;
   if (accessToken) await setAuthToken(accessToken);
   if (refreshToken) await setRefreshToken(refreshToken);
   return data;
 }
 
-export async function signInWithEmail(
-  email: string,
-  password: string,
-): Promise<AuthSessionResponse> {
+export async function signInWithEmail(email: string, password: string): Promise<AuthSessionResponse> {
   const { url, anonKey } = requireSupabaseConfig();
-  const r = await fetch(`${url}/auth/v1/token?grant_type=password`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      apikey: anonKey,
-    },
-    body: JSON.stringify({ email, password }),
-  });
-  const data = await r.json();
-  if (!r.ok) {
-    throw new Error(apiErrorMessage(data, 'Credenziali non valide o errore di accesso.'));
+  let r: Response;
+  try {
+    r = await fetch(`${url}/auth/v1/token?grant_type=password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: anonKey },
+      body: JSON.stringify({ email, password }),
+    });
+  } catch {
+    throw networkAuthError();
   }
-  if (data.access_token) {
-    await setAuthToken(data.access_token);
-  }
-  if (data.refresh_token) {
-    await setRefreshToken(data.refresh_token);
-  }
+  const data = await r.json().catch(() => null);
+  if (!r.ok) throw classifySupabaseAuthError(r.status, data, 'Credenziali non valide o errore di accesso.');
+  if (data?.access_token) await setAuthToken(data.access_token);
+  if (data?.refresh_token) await setRefreshToken(data.refresh_token);
   return data;
 }
 

@@ -12,14 +12,64 @@ export function VerifyEmailView({
   dark,
   C,
   primaryColor,
+  email,
+  setEmail,
+  resending = false,
+  resendNotice = null,
+  onResendConfirmation,
   onSwitchMode,
-}: AuthViewProps & { onSwitchMode: (mode: AuthMode) => void }) {
+}: AuthViewProps & {
+  email?: string;
+  setEmail?: (s: string) => void;
+  resending?: boolean;
+  resendNotice?: string | null;
+  onResendConfirmation?: () => void;
+  onSwitchMode: (mode: AuthMode) => void;
+}) {
   return (
     <View style={styles.viewSection}>
       <Text style={styles.verifyIcon}>✉️</Text>
-      <Text style={[styles.subtitle, dark && { color: C.textMuted }]}>
-        {ACCOUNT_MICROCOPY['auth.verify.description']}
+      <Text style={[styles.subtitle, { fontWeight: '700' }, dark && { color: C.text }]}>
+        Registrazione creata, in attesa di conferma email.
       </Text>
+      <Text style={[styles.subtitle, dark && { color: C.textMuted }]}>
+        {ACCOUNT_MICROCOPY['auth.verify.description']} Se il link è scaduto o non è arrivato, puoi
+        richiederne uno nuovo senza creare un altro account.
+      </Text>
+      {setEmail && (
+        <TextInput
+          style={[styles.input, dark && { backgroundColor: C.surfaceHover, color: C.text, borderColor: C.border }]}
+          placeholder={ACCOUNT_MICROCOPY['auth.login.emailPlaceholder']}
+          placeholderTextColor={dark ? '#888' : '#aaa'}
+          value={email || ''}
+          onChangeText={setEmail}
+          autoCapitalize="none"
+          keyboardType="email-address"
+          accessibilityLabel="Campo email reinvio conferma"
+        />
+      )}
+      {!!resendNotice && (
+        <View style={styles.successBox}>
+          <Text style={styles.successText}>{resendNotice}</Text>
+        </View>
+      )}
+      {onResendConfirmation && (
+        <TouchableOpacity
+          style={[styles.secondaryBtn, dark && { borderColor: C.border, backgroundColor: C.surfaceHover }]}
+          onPress={onResendConfirmation}
+          disabled={resending}
+          accessibilityRole="button"
+          accessibilityLabel="Reinvia email di conferma"
+        >
+          {resending ? (
+            <ActivityIndicator color={primaryColor} />
+          ) : (
+            <Text style={[styles.secondaryBtnText, dark && { color: C.text }]}>
+              Reinvia email di conferma
+            </Text>
+          )}
+        </TouchableOpacity>
+      )}
       <TouchableOpacity
         style={[styles.primaryBtn, { backgroundColor: primaryColor }]}
         onPress={() => onSwitchMode('login')}

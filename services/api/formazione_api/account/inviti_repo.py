@@ -15,6 +15,7 @@ from uuid import uuid4
 from .db import DB_OPERATIONAL_ERRORS, applica_migrazioni, db_transaction, open_db, resolve_db_path
 from .email_outbox import EmailProvider, _inserisci_outbox_idempotente, processa_outbox_email
 from .referral_repo import applica_referral_automatico, assicura_codice_referral
+from .repo_utenti import normalizza_email
 
 logger = logging.getLogger("formazione_api.inviti")
 
@@ -80,6 +81,17 @@ def get_invite_rate_limits() -> tuple[int, int]:
     except ValueError:
         per_d = 30
     return per_h, per_d
+
+
+def _email_canonica_anti_auto_invito(email: str) -> str:
+    norm = normalizza_email(email)
+    if "@" not in norm:
+        return norm
+    local, domain = norm.split("@", 1)
+    if domain in ("gmail.com", "googlemail.com"):
+        local = local.replace(".", "")
+        domain = "gmail.com"
+    return f"{local}@{domain}"
 
 
 def normalizza_email_invito(raw: str) -> str:
@@ -195,7 +207,7 @@ def crea_e_invia_invito_email(
 ) -> dict[str, Any]:
     """Crea record invito in attesa, accoda in email_outbox e invia tramite provider reale/configurato."""
     dest_norm = normalizza_email_invito(email_destinatario)
-    if invitante_email and invitante_email.strip().lower() == dest_norm:
+    if invitante_email and _email_canonica_anti_auto_invito(invitante_email) == _email_canonica_anti_auto_invito(dest_norm):
         raise InviteError("SELF_INVITE_NOT_ALLOWED", "Non puoi inviare un invito al tuo stesso indirizzo email.", 422)
 
     now_dt = now_utc or datetime.now(timezone.utc)

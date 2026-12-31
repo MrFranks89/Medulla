@@ -20,7 +20,8 @@ import {
   ResetPasswordView,
 } from './AuthViews';
 import { signInWithEmail, signUpWithEmail, requestPasswordReset, getMe } from '../../api/account';
-import { clearPendingInviteParams, getPendingInviteParams } from '../../state/inviteParams';
+import { AuthUiError, resendSignupConfirmation } from '../../api/authErrors';
+import { captureInviteParamsFromLocation, clearPendingInviteParams, hasPendingInvite } from '../../state/inviteParams';
 
 export function AuthModal({
   visible,
@@ -40,16 +41,21 @@ export function AuthModal({
   const [referralCode, setReferralCode] = useState(initialReferralCode);
   const [pendingInviteToken, setPendingInviteToken] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [resendNotice, setResendNotice] = useState<string | null>(null);
+  const [canResendConfirmation, setCanResendConfirmation] = useState(false);
   const [resetSuccess, setResetSuccess] = useState(false);
 
   useEffect(() => {
     if (!visible) return;
     let active = true;
-    void getPendingInviteParams().then((params) => {
+    void captureInviteParamsFromLocation().then((params) => {
       if (!active || !params) return;
       if (params.referralCode && !referralCode.trim()) setReferralCode(params.referralCode);
       if (params.inviteToken) setPendingInviteToken(params.inviteToken);
+      if (params.email && !email.trim()) setEmail(params.email);
+      if (initialMode === 'welcome' && hasPendingInvite(params)) setMode('register');
     });
     return () => {
       active = false;
@@ -67,6 +73,17 @@ export function AuthModal({
     setMode(newMode);
   };
 
+  const handleResend = async () => {
+    setResending(true); setError(null); setResendNotice(null);
+    try {
+      setResendNotice((await resendSignupConfirmation(email)).message);
+    } catch (e: any) {
+      setError(e?.message || 'Impossibile reinviare l’email di conferma.');
+    } finally {
+      setResending(false);
+    }
+  };
+
   const handleLogin = async () => {
     if (!email.trim() || !password) {
       setError('Inserisci sia email che password.');
@@ -77,10 +94,12 @@ export function AuthModal({
     try {
       await signInWithEmail(email.trim(), password);
       const user = await getMe();
+      await clearPendingInviteParams();
       onAuthSuccess(user);
       onClose();
     } catch (e: any) {
-      setError(e.message || 'Errore durante l’accesso.');
+      setCanResendConfirmation(e instanceof AuthUiError && e.kind === 'email_not_confirmed');
+      setError(e?.message || 'Errore durante l’accesso.');
     } finally {
       setLoading(false);
     }
@@ -107,16 +126,18 @@ export function AuthModal({
         referral_code: referralCode.trim() || undefined,
         invite_token: pendingInviteToken || undefined,
       });
-      await clearPendingInviteParams();
-      if (res.session) {
+      if (res.session || res.access_token) {
+        await clearPendingInviteParams();
         const user = await getMe();
         onAuthSuccess(user);
         onClose();
       } else {
+        setCanResendConfirmation(true);
         switchMode('verify_email');
       }
     } catch (e: any) {
-      setError(e.message || 'Errore durante la registrazione.');
+      if (e instanceof AuthUiError && e.kind === 'already_registered') setCanResendConfirmation(true);
+      setError(e?.message || 'Errore durante la registrazione.');
     } finally {
       setLoading(false);
     }
@@ -182,45 +203,32 @@ export function AuthModal({
 
             {mode === 'login' && (
               <LoginView
-                dark={dark}
-                C={C}
-                primaryColor={primaryColor}
-                email={email}
-                setEmail={setEmail}
-                password={password}
-                setPassword={setPassword}
-                loading={loading}
-                onLogin={handleLogin}
-                onSwitchMode={switchMode}
+                dark={dark} C={C} primaryColor={primaryColor}
+                email={email} setEmail={setEmail} password={password} setPassword={setPassword}
+                loading={loading} onLogin={handleLogin} onSwitchMode={switchMode}
+                showResendConfirmation={canResendConfirmation}
+                resending={resending} resendNotice={resendNotice}
+                onResendConfirmation={() => void handleResend()}
               />
             )}
 
             {mode === 'register' && (
               <RegisterView
-                dark={dark}
-                C={C}
-                primaryColor={primaryColor}
-                nomeVisualizzato={nomeVisualizzato}
-                setNomeVisualizzato={setNomeVisualizzato}
-                email={email}
-                setEmail={setEmail}
-                password={password}
-                setPassword={setPassword}
-                passwordConfirm={passwordConfirm}
-                setPasswordConfirm={setPasswordConfirm}
-                referralCode={referralCode}
-                setReferralCode={setReferralCode}
-                loading={loading}
-                onRegister={handleRegister}
-                onSwitchMode={switchMode}
+                dark={dark} C={C} primaryColor={primaryColor}
+                nomeVisualizzato={nomeVisualizzato} setNomeVisualizzato={setNomeVisualizzato}
+                email={email} setEmail={setEmail} password={password} setPassword={setPassword}
+                passwordConfirm={passwordConfirm} setPasswordConfirm={setPasswordConfirm}
+                referralCode={referralCode} setReferralCode={setReferralCode}
+                loading={loading} onRegister={handleRegister} onSwitchMode={switchMode}
               />
             )}
 
             {mode === 'verify_email' && (
               <VerifyEmailView
-                dark={dark}
-                C={C}
-                primaryColor={primaryColor}
+                dark={dark} C={C} primaryColor={primaryColor}
+                email={email} setEmail={setEmail}
+                resending={resending} resendNotice={resendNotice}
+                onResendConfirmation={() => void handleResend()}
                 onSwitchMode={switchMode}
               />
             )}
