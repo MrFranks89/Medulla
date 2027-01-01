@@ -111,6 +111,8 @@ def dettaglio_tombstone(
         "transactions": [],
         "invites_sent": [],
         "invites_received": [],
+        "referral_credits_sent": [],
+        "referral_credits_received": [],
         "duels": [],
         "gamification": [],
         "documents": [],

@@ -10,6 +10,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
+from .admin_inviti_history import carica_storico_inviti_utente
 from .admin_tombstones import dettaglio_tombstone, elenca_tombstone_completati
 from .admin_user_delete import elimina_utente_admin
 from .admin_user_ops import (
@@ -192,24 +193,9 @@ def admin_user_history(
             str(r["user_id"]): r
             for r in _rows(conn, "SELECT user_id, email, nome_visualizzato FROM utenti")
         }
-        invites_sent = _rows(
-            conn,
-            "SELECT * FROM referral_accrediti WHERE invitante_user_id = ? ORDER BY creato_il DESC",
-            (user_id,),
+        invites_sent, invites_received, referral_credits_sent, referral_credits_received = (
+            carica_storico_inviti_utente(conn, user_id, all_users)
         )
-        invites_received = _rows(
-            conn,
-            "SELECT * FROM referral_accrediti WHERE invitato_user_id = ? ORDER BY creato_il DESC",
-            (user_id,),
-        )
-        for item in invites_sent:
-            other = all_users.get(str(item["invitato_user_id"]), {})
-            item["invitato_email"] = other.get("email")
-            item["invitato_nome"] = other.get("nome_visualizzato")
-        for item in invites_received:
-            other = all_users.get(str(item["invitante_user_id"]), {})
-            item["invitante_email"] = other.get("email")
-            item["invitante_nome"] = other.get("nome_visualizzato")
         duels = _rows(
             conn,
             """
@@ -276,6 +262,8 @@ def admin_user_history(
         "transactions": transactions,
         "invites_sent": invites_sent,
         "invites_received": invites_received,
+        "referral_credits_sent": referral_credits_sent,
+        "referral_credits_received": referral_credits_received,
         "duels": duels,
         "gamification": gamification,
         "documents": documents,

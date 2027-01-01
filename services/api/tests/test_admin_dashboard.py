@@ -65,6 +65,17 @@ def admin_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         with db_transaction(conn):
             conn.execute("UPDATE utenti SET piano = 'pro' WHERE user_id = ?", (PRO,))
             conn.execute(
+                """
+                INSERT INTO inviti (
+                    invito_id, invitante_user_id, email_invitata_norm, codice_referral, token_hash,
+                    canale, stato, invitato_user_id, email_stato, email_dedup_key,
+                    creato_il, scade_il, registrato_il
+                ) VALUES ('inv_adm_1', ?, 'other@medulla.test', 'REF-ADM', 'hash_adm_1',
+                          'email', 'registered', ?, 'sent', 'invite:inv_adm_1', ?, ?, ?)
+                """,
+                (PRO, OTHER, now, now, now),
+            )
+            conn.execute(
                 "INSERT INTO referral_accrediti (invitato_user_id, invitante_user_id, codice, creato_il) VALUES (?, ?, 'REF-ADM', ?)",
                 (OTHER, PRO, now),
             )
@@ -117,6 +128,9 @@ def test_console_admin_statistiche_storico_e_documento_reale(admin_env):
     assert history["registrations"][0]["tipo"] == "registrazione"
     assert history["plan_history"][0]["piano_nuovo"] == "pro"
     assert history["invites_sent"][0]["invitato_email"] == "other@medulla.test"
+    assert history["invites_sent"][0]["referral_accreditato"] is True
+    assert "token_hash" not in history["invites_sent"][0]
+    assert history["referral_credits_sent"][0]["invitato_email"] == "other@medulla.test"
     assert history["invites_received"] == []
     assert history["gamification"][0]["xp"] == 80
     assert history["documents"][0]["name"] == "studio.txt"

@@ -60,6 +60,40 @@ export interface AdminDocumentItem {
   sourceUrl: string;
 }
 
+export interface AdminInviteHistoryItem {
+  invito_id?: string | null;
+  invitante_user_id?: string | null;
+  invitato_user_id?: string | null;
+  email_invitata_norm?: string | null;
+  codice_referral?: string | null;
+  canale?: string | null;
+  stato?: string | null;
+  email_stato?: string | null;
+  creato_il?: string | null;
+  scade_il?: string | null;
+  registrato_il?: string | null;
+  invitato_email?: string | null;
+  invitato_nome?: string | null;
+  invitante_email?: string | null;
+  invitante_nome?: string | null;
+  referral_accreditato?: boolean;
+  referral_esito?: string | null;
+  referral_accreditato_il?: string | null;
+  referral_log_creato_il?: string | null;
+  referral_segnali?: string[];
+}
+
+export interface AdminReferralCreditItem {
+  invitato_user_id: string;
+  invitante_user_id: string;
+  codice: string;
+  creato_il: string;
+  invitato_email?: string | null;
+  invitato_nome?: string | null;
+  invitante_email?: string | null;
+  invitante_nome?: string | null;
+}
+
 export interface AdminUserHistory {
   user: AdminUserSummary;
   is_deleted_tombstone?: boolean;
@@ -68,8 +102,10 @@ export interface AdminUserHistory {
   plan_history: Array<Record<string, unknown>>;
   admin_audit?: Array<Record<string, unknown>>;
   transactions: Array<Record<string, unknown>>;
-  invites_sent: Array<Record<string, unknown>>;
-  invites_received: Array<Record<string, unknown>>;
+  invites_sent: AdminInviteHistoryItem[];
+  invites_received: AdminInviteHistoryItem[];
+  referral_credits_sent?: AdminReferralCreditItem[];
+  referral_credits_received?: AdminReferralCreditItem[];
   duels: Array<Record<string, unknown>>;
   gamification: Array<Record<string, unknown>>;
   documents: AdminDocumentItem[];

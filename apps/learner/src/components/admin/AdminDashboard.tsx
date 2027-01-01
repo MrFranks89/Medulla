@@ -19,6 +19,7 @@ import {
   type AdminUserSummary,
 } from '../../api/admin';
 import { AdminUserManagementSection } from './AdminUserManagementSection';
+import { AdminUserInvitesSection } from './AdminUserInvitesSection';
 import { AdminUsersTable } from './AdminUsersTable';
 import { AdminEmailStatusPanel } from './AdminEmailStatusPanel';
 import { AdminStorageLegacyPanel } from './AdminStorageLegacyPanel';
@@ -210,10 +211,12 @@ export function AdminDashboard() {
             {history.plan_history.map((item, index) => <Text key={`p${index}`} style={{ color: C.text }}>{dataLeggibile(item.creato_il)} · {valore(item, 'piano_precedente')} → {valore(item, 'piano_nuovo')} · {valore(item, 'motivo')}</Text>)}
             {history.transactions.map((item, index) => <Text key={`t${index}`} style={{ color: C.text }}>{dataLeggibile(item.creato_il)} · {valore(item, 'piano')} · {valore(item, 'stato')} · {(Number(item.importo_finale_centesimi || 0) / 100).toFixed(2)} EUR</Text>)}
           </Section>
-          <Section title={`Inviti fatti (${history.invites_sent.length}) e ricevuti (${history.invites_received.length})`}>
-            {history.invites_sent.map((item, index) => <Text key={`s${index}`} style={{ color: C.text }}>Invitato: {valore(item, 'invitato_email')} · {dataLeggibile(item.creato_il)}</Text>)}
-            {history.invites_received.map((item, index) => <Text key={`r${index}`} style={{ color: C.text }}>Invitato da: {valore(item, 'invitante_email')} · {dataLeggibile(item.creato_il)}</Text>)}
-          </Section>
+          <AdminUserInvitesSection
+            invitesSent={history.invites_sent}
+            invitesReceived={history.invites_received}
+            referralCreditsSent={history.referral_credits_sent}
+            referralCreditsReceived={history.referral_credits_received}
+          />
           <Section title={`Gaming (${history.duels.length + history.gamification.length})`}>
             {history.duels.map((item, index) => <Text key={`d${index}`} style={{ color: C.text }}>Duello · {valore(item, 'titolo_corso')} · {valore(item, 'stato_salvato')} · {dataLeggibile(item.creato_il)}</Text>)}
             {history.gamification.map((item, index) => <Text key={`g${index}`} style={{ color: C.text }}>Gamification · livello {valore(item, 'livello')} · XP {valore(item, 'xp')}</Text>)}
