@@ -47,6 +47,9 @@ export function EditorScreen({
   // Lo stesso per le regole dei tipi di domanda: errore sotto il campo, salvataggio bloccato.
   const domande = erroriDomande(course);
   const bloccata = bozzaBloccata(soglie, domande);
+  // Esito autoritativo lato server: impedisce la finalizzazione se rileva segnaposto o campi incompleti.
+  const qualityIssues = Array.isArray(draft.qualityIssues) ? draft.qualityIssues : [];
+  const qualityBlocked = !published && (draft.publishable === false || qualityIssues.length > 0);
 
   const tabs: TabItem[] = [
     { id: 'panoramica', label: 'Panoramica' },
@@ -142,6 +145,7 @@ export function EditorScreen({
       else onPreview();
     } catch (e) {
       if (!mountedRef.current) return;
+      dispatch({ type: 'reviewed', value: false });
       dispatch({
         type: 'error',
         message: messaggioErrore(e, 'Pubblicazione non riuscita.'),
@@ -239,6 +243,16 @@ export function EditorScreen({
 
       <Card>
         <Text style={styles.subtitle}>Stato e finalizzazione</Text>
+        {qualityBlocked && (
+          <Notice
+            error
+            text={`Contenuti non finalizzabili: ${
+              qualityIssues.length > 0
+                ? qualityIssues.slice(0, 3).join('; ')
+                : 'il server ha rilevato contenuti segnaposto o incompleti.'
+            } Correggi i campi segnalati e attendi il salvataggio prima di finalizzare.`}
+          />
+        )}
         <View style={styles.row}>
           <View
             accessibilityLabel="Stato salvataggio"
@@ -248,7 +262,11 @@ export function EditorScreen({
               paddingVertical: 8,
               paddingHorizontal: 12,
               backgroundColor:
-                error || bloccata ? '#fef2f2' : busy || dirty ? '#fef3c7' : '#ecfdf5',
+                error || bloccata || qualityBlocked
+                  ? '#fef2f2'
+                  : busy || dirty
+                    ? '#fef3c7'
+                    : '#ecfdf5',
               borderRadius: 8,
             }}
           >
@@ -256,7 +274,12 @@ export function EditorScreen({
               style={{
                 fontSize: 13,
                 fontWeight: '600',
-                color: error || bloccata ? '#991b1b' : busy || dirty ? '#92400e' : '#065f46',
+                color:
+                  error || bloccata || qualityBlocked
+                    ? '#991b1b'
+                    : busy || dirty
+                      ? '#92400e'
+                      : '#065f46',
               }}
             >
               {busy
@@ -265,7 +288,9 @@ export function EditorScreen({
                   ? 'Salvataggio non riuscito'
                   : dirty
                     ? 'Modifiche non salvate'
-                    : '✓ Salvato'}
+                    : qualityBlocked
+                      ? 'Bozza salvata · contenuti da correggere'
+                      : '✓ Salvato'}
             </Text>
           </View>
           <Button
@@ -276,19 +301,24 @@ export function EditorScreen({
           />
         </View>
         {!published && (
+          <Text style={styles.muted}>
+            Il salvataggio conserva la bozza ma non certifica la qualità didattica dei contenuti.
+          </Text>
+        )}
+        {!published && (
           <>
             <View style={styles.row}>
               <Switch
                 accessibilityLabel="Confermo la revisione di lezioni quiz e fonti"
-                disabled={busy || bloccata}
-                value={reviewed}
+                disabled={busy || bloccata || qualityBlocked}
+                value={reviewed && !qualityBlocked}
                 onValueChange={(value) => dispatch({ type: 'reviewed', value })}
               />
               <Text style={styles.body}>Confermo la revisione di lezioni, quiz e fonti</Text>
             </View>
             <Button
               label="Finalizza corso"
-              disabled={busy || dirty || !reviewed || bloccata}
+              disabled={busy || dirty || !reviewed || bloccata || qualityBlocked}
               onPress={publish}
             />
           </>

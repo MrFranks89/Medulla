@@ -12,11 +12,12 @@ from pathlib import Path
 from .generation import instructions, validazione
 from .generation.errors import GenerationError
 from .generation.instructions import materiale
+from .generation.qualita_contenuto import QUALITY_RULES_VERSION
 from .measurement import preventivo as pv
 from .storage_backend import StorageBackendError
 
 SUFFISSO = 'ripresa-generazione.json'
-VERSIONE = 1
+VERSIONE = 2
 
 
 def _hash(valore) -> str:
@@ -33,7 +34,7 @@ def impronta_comune(fornitore: str, modello: str, validatore: tuple[str, str] | 
                                istruzioni=_hash(validazione.ISTRUZIONI_VALIDATORE),
                                schema=_hash(validazione.RisposteValidatore.model_json_schema()),
                                uscitaMassima=validazione.MAX_OUTPUT_VALIDAZIONE)
-    return _hash(dict(versione=VERSIONE, fornitore=fornitore, modello=modello,
+    return _hash(dict(versione=VERSIONE, regoleQualita=QUALITY_RULES_VERSION, fornitore=fornitore, modello=modello,
                       istruzioni=_hash(instructions.ISTRUZIONI_DIDATTICHE),
                       schema=_hash(pv.schema_inviato(fornitore)), uscitaMassima=instructions.MAX_OUTPUT_TOKENS,
                       maxChars=pv.MAX_CHARS, maxChunks=pv.MAX_CHUNKS, validatore=voce_validatore,

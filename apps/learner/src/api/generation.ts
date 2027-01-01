@@ -63,6 +63,8 @@ export type Draft = {
   warnings?: string[];
   excludedPages?: number[];
   usage?: DraftUsage;
+  publishable?: boolean;
+  qualityIssues?: string[];
 };
 export async function generationConfig(): Promise<GenerationConfig> {
   const r = await authedFetch('/generation/config');

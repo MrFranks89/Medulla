@@ -11,6 +11,7 @@ from ..account.config import is_admin_email
 from ..account.corsi import puo_rigenerare
 from ..account.policy import PlanPageLimitExceeded, is_admin_utente, richiedi_permesso, valida_pagine_piano
 from ..account.spesa_scope import scope_spesa
+from ..editing_routes import arricchisci_stato_qualita_bozza
 from ..esclusione_pagine import EsclusioneNonValida, applica_esclusione, non_lette_rimaste, registra_esclusione
 from ..generation import GenerationError
 from ..generation.cancellazione import chiave as chiave_annullamento, chiedi, chiesto, pulisci
@@ -160,7 +161,7 @@ def start_generation_job(identifier: str, body: GenerationRequest, request: Requ
                             base_dir, job_id, retry_after_seconds=wait_s, resume_at=res_at
                         ),
                     )
-                    saved_draft = {"id": draft_id, "status": "draft", "revision": 1, **registra_esclusione(result, body.excludePages)}
+                    saved_draft = arricchisci_stato_qualita_bozza({"id": draft_id, "status": "draft", "revision": 1, **registra_esclusione(result, body.excludePages)})
                     saved_draft["status"] = "draft"
                     salva_bozza_e_indicizza(
                         store=store, base_dir=base_dir, user_id=user_id, extraction_id=identifier,
@@ -330,8 +331,10 @@ def get_generation_job(job_id: str, request: Request) -> dict[str, Any]:
                 }
         elif job.get("draft_id"):
             draft = store.load(job["draft_id"], "draft.json")
-            if isinstance(draft, dict) and not is_admin_utente(utente_obj):
-                draft = {k: v for k, v in draft.items() if k != "usage"}
+            if isinstance(draft, dict):
+                draft = arricchisci_stato_qualita_bozza(draft)
+                if not is_admin_utente(utente_obj):
+                    draft = {k: v for k, v in draft.items() if k != "usage"}
     return _vista_job(job, draft=draft, concept_tree=concept_tree)
 
 

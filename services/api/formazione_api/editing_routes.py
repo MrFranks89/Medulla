@@ -41,6 +41,16 @@ def _errori(error: ValidationError) -> str:
     return '; '.join(dict.fromkeys(messages))
 
 
+def arricchisci_stato_qualita_bozza(draft: dict, *, forza_campi: bool = True) -> dict:
+    """Calcola lato server lo stato autoritativo di pubblicabilità della bozza (D1)."""
+    if not isinstance(draft, dict) or not isinstance(draft.get('course'), dict):
+        return draft
+    problemi = errori_qualita_corso(draft['course'])
+    if not problemi and not forza_campi and 'publishable' not in draft:
+        return draft
+    return {**draft, 'publishable': len(problemi) == 0, 'qualityIssues': problemi}
+
+
 def _revision(draft, expected):
     if draft.get('revision', 1) != expected:
         raise HTTPException(409, 'La bozza è stata modificata: ricaricarla prima di continuare.')
@@ -62,7 +72,7 @@ def edit_draft(identifier: str, body: EditRequest, request: Request):
         edited = course.model_dump()
         if any(edited[field] != original[field] for field in ('id', 'version', 'sources')):
             raise HTTPException(422, 'Identità, versione e fonti originali del corso non sono modificabili.')
-        updated = {**draft, 'course': edited, 'revision': draft.get('revision', 1) + 1}
+        updated = arricchisci_stato_qualita_bozza({**draft, 'course': edited, 'revision': draft.get('revision', 1) + 1})
         store.save(identifier, 'draft.json', updated)
         return updated
 

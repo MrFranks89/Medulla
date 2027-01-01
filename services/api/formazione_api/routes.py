@@ -68,8 +68,25 @@ def _arricchisci_limiti_documento(doc: dict, utente: Utente | None) -> dict:
 
 @public_router.get('/health')
 def health():
+    import os
+    import re
+    from .generation.qualita_contenuto import QUALITY_RULES_VERSION
     from .ocr_automatico import ocr_capabilities
-    return {'status': 'ok', 'mode': 'local-single-operator', **ocr_capabilities()}
+
+    raw_commit = (
+        os.getenv('RENDER_GIT_COMMIT')
+        or os.getenv('APP_GIT_COMMIT')
+        or os.getenv('GIT_COMMIT')
+        or ''
+    ).strip()
+    git_commit = raw_commit[:12].lower() if re.fullmatch(r'[0-9a-fA-F]{7,40}', raw_commit) else None
+    return {
+        'status': 'ok',
+        'mode': 'local-single-operator',
+        'gitCommit': git_commit,
+        'qualityRulesVersion': QUALITY_RULES_VERSION,
+        **ocr_capabilities(),
+    }
 
 
 @router.post('/documents', status_code=201)

@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_
 from .account.corsi import consuma_rigenerazione, puo_rigenerare, salva_corso_utente
 from .account.policy import PlanPageLimitExceeded, is_admin_utente, richiedi_permesso, valida_pagine_piano
 from .account.spesa_scope import scope_spesa
+from .editing_routes import arricchisci_stato_qualita_bozza
 from .esclusione_pagine import EsclusioneNonValida, applica_esclusione, non_lette_rimaste, registra_esclusione
 
 from .generation import GenerationError, config_status
@@ -281,18 +282,12 @@ def generate_course(identifier: str, body: GenerationRequest, request: Request):
         raise HTTPException(rifiuto.status, detail) from rifiuto
     except GenerationError as error:
         raise _generation_http_error(error, is_admin=is_admin_utente(utente_obj)) from error
-    result = {'id': draft_id, 'status': 'draft', 'revision': 1, **registra_esclusione(result, body.excludePages)}
+    result = arricchisci_stato_qualita_bozza({'id': draft_id, 'status': 'draft', 'revision': 1, **registra_esclusione(result, body.excludePages)})
     result['status'] = 'draft'
     try:
         salva_bozza_e_indicizza(
-            store=store,
-            base_dir=base_dir,
-            user_id=user_id,
-            extraction_id=identifier,
-            draft_id=draft_id,
-            saved_draft=result,
-            piano=piano,
-            restart=body.restart,
+            store=store, base_dir=base_dir, user_id=user_id, extraction_id=identifier,
+            draft_id=draft_id, saved_draft=result, piano=piano, restart=body.restart,
         )
     except IndexWritePendingError as idx_err:
         raise HTTPException(503, idx_err.to_http_detail()) from idx_err
@@ -396,4 +391,4 @@ def cancel_concept_tree(identifier: str, request: Request):
 @router.get('/drafts/{identifier}')
 def get_draft(identifier: str, request: Request):
     store = get_user_store(request)
-    return read_record(store, identifier, 'draft.json')
+    return arricchisci_stato_qualita_bozza(read_record(store, identifier, 'draft.json'), forza_campi=False)

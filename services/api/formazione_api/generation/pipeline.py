@@ -12,6 +12,8 @@ from .qualita_contenuto import (
     chunk_correttivo_schema,
     e_errore_schema_400,
     errori_qualita_bozza_blocco,
+    errori_qualita_corso,
+    errori_qualita_voce_blocco,
 )
 from .rate_limit_coord import attendi_prima_di_dimezzare, esegui_con_coordinamento_rate_limit, is_rate_limit_error
 from .selection import create_provider
@@ -350,6 +352,11 @@ def generate(extraction: dict, provider=None, *, title='Corso dal documento', ma
                 raise GenerationError('cancelled',
                                       'Generazione interrotta su richiesta: i blocchi già salvati restano riutilizzabili.')
             voce = ripresa.riprendi(i, chunk) if ripresa is not None else None
+            if voce is not None:
+                min_chk = questions_per_check if (questions_per_check is not None and questions_per_check > 0) else 1
+                if err_chk := errori_qualita_voce_blocco(voce, min_domande=min_chk):
+                    logger.warning('Checkpoint blocco %s scartato per qualità (%s): rigenero', chunk.id, '; '.join(err_chk[:2]))
+                    voce = None
             if voce is None:
                 voce = _genera_blocco(i, chunk, provider, validator, questions_per_check=questions_per_check,
                                       passing_score_check=passing_score_check, passing_score_gate=passing_score_gate,
@@ -380,8 +387,11 @@ def generate(extraction: dict, provider=None, *, title='Corso dal documento', ma
                                            modules=modules, questions=questions))
     except ValidationError as error:
         raise GenerationError('invalid_course', 'Corso assemblato non valido') from error
+    course_dict = course.model_dump()
+    if problemi_corso := errori_qualita_corso(course_dict):
+        raise GenerationError('invalid_generated_content', f"Contenuto AI non valido nel corso assemblato ({'; '.join(problemi_corso[:3])}). Nessun corso è stato marcato pronto.")
     fonti_copertura = calcola_copertura_fonti([s.model_dump() for s in sources], modules)
-    return dict(status='draft', course=course.model_dump(), usage=aggregate_usage(usage_calls), coverage=dict(
+    return dict(status='draft', course=course_dict, usage=aggregate_usage(usage_calls), coverage=dict(
         processedChunks=len(chunks), totalChunks=len(chunks), processedCharacters=sum(len(b['text']) for b in blocks),
         semanticCompleteness='not_verified', chunks=coverage, **fonti_copertura), scarti=scarti, warnings=[
             *extraction.get('warnings', []), *([avviso_scarti(len(scarti))] if scarti else []),
